@@ -7,6 +7,7 @@ import org.json.JSONObject
 
 /** The settings that drawing needs, read once and kept, because looking them up again for every frame would be wasteful. */
 class Look(s: Store) {
+    val world = s.world
     val pulse = s.pulse; val colours = s.colours.toIntArray(); val darkest = s.darkest / 100f; val brightest = maxOf(s.darkest, s.brightest) / 100f; val steady = s.brightest / 100f; val breath = s.breath.toFloat()
     val weight = s.weight; val clockSize = s.clockSize / 100f; val date = s.date
     val moving = s.moving; val speed = s.speed / 100f; val matching = s.tint == "clock"; val frames = s.frames
@@ -15,10 +16,16 @@ class Look(s: Store) {
 
 /** Everything that can be changed. It's all kept on this phone, and nowhere else. */
 class Store private constructor(private val prefs: SharedPreferences) {
+    private var scene by text("scene", World.OCEAN.id)
+    var world: World
+        get() = World.entries.firstOrNull { it.id == scene } ?: World.OCEAN
+        set(v) { scene = v.id }
+
     var pulse by text("pulse", "arrive")             // always, arrive, off
+    /** Each scene keeps colours of its own. */
     var colours: List<Int>
-        get() = prefs.getString("colours", null)?.split(",")?.mapNotNull { it.toIntOrNull() }?.ifEmpty { null } ?: CLOCK.take(3).map { it.second }
-        set(v) = prefs.edit().putString("colours", v.joinToString(",")).apply()
+        get() = prefs.getString("colours:" + scene, null)?.split(",")?.mapNotNull { it.toIntOrNull() }?.ifEmpty { null } ?: world.colours
+        set(v) = prefs.edit().putString("colours:" + scene, v.joinToString(",")).apply()
     var darkest by number("darkest", 42)
     var brightest by number("brightest", 100)
     var breath by number("breath", 8)
@@ -50,18 +57,20 @@ class Store private constructor(private val prefs: SharedPreferences) {
     /** How the last stretch on the charger went, for the settings page. */
     var session by text("session", "")
 
-    /** Who is which creature. "none" means that they're never shown. */
+    /** Who is which creature, in each kind of place. "none" means that they're never shown. */
     private fun who() = JSONObject(prefs.getString("who", null) ?: "{}")
-    fun people(): List<Triple<String, String, String>> = who().let { w -> w.keys().asSequence().map { k -> w.getJSONObject(k).let { Triple(k, it.getString("name"), it.getString("is")) } }.toList().sortedBy { it.second.lowercase() } }
-    fun setWho(key: String, name: String, creature: String) { prefs.edit().putString("who", who().put(key, JSONObject().put("name", name).put("is", creature)).toString()).apply() }
+    class Person(val key: String, val name: String, val creature: String)
+    fun people(h: Habitat): List<Person> = who().let { w -> w.keys().asSequence().map { k -> w.getJSONObject(k).let { Person(k, it.getString("name"), if (it.optBoolean("hidden")) "none" else it.optString(h.name, "")) } }.toList().sortedBy { it.name.lowercase() } }
+    /** For when somebody new turns up: [creature] is one of the ids, or "none". */
+    fun setWho(key: String, name: String, h: Habitat, creature: String) { val w = who(); val p = w.optJSONObject(key) ?: JSONObject(); p.put("name", name); if (creature == "none") p.put("hidden", true) else { p.put("hidden", false); p.put(h.name, creature) }; prefs.edit().putString("who", w.put(key, p).toString()).apply() }
     fun forgetEveryone() = prefs.edit().remove("who").apply()
 
     /** The same person is always the same creature. Somebody new gets whichever is used least. */
-    fun creature(key: String, name: String): Kind? {
-        val w = who()
-        w.optJSONObject(key)?.getString("is")?.let { id -> return if (id == "none") null else Kind.entries.firstOrNull { it.id == id } }
-        val used = w.keys().asSequence().map { w.getJSONObject(it).getString("is") }.groupingBy { it }.eachCount()
-        return Kind.entries.minBy { used[it.id] ?: 0 }.also { setWho(key, name, it.id) }
+    fun creature(key: String, name: String, h: Habitat): Kind? {
+        val w = who(); val p = w.optJSONObject(key); if (p?.optBoolean("hidden") == true) return null
+        val kinds = Kind.entries.filter { it.habitat == h }; kinds.firstOrNull { it.id == p?.optString(h.name) }?.let { return it }
+        val used = w.keys().asSequence().map { w.getJSONObject(it).optString(h.name) }.groupingBy { it }.eachCount()
+        return kinds.minBy { used[it.id] ?: 0 }.also { setWho(key, name, h, it.id) }
     }
 
     fun listen(l: SharedPreferences.OnSharedPreferenceChangeListener) = prefs.registerOnSharedPreferenceChangeListener(l)
@@ -84,6 +93,9 @@ class Store private constructor(private val prefs: SharedPreferences) {
         private var one: Store? = null
         fun of(c: Context) = one ?: Store(c.applicationContext.getSharedPreferences("vigil", Context.MODE_PRIVATE)).also { one = it }
         private fun c(s: String) = Color.parseColor(s)
+        private val NAMES = listOf("First", "Second", "Third")
+        /** The scene's own colours come first, then everything else. */
+        fun palette(w: World) = w.colours.mapIndexed { i, c -> "${NAMES[i]} of the scene's own" to c } + CLOCK.filter { it.second !in w.colours }
         val CLOCK = listOf("Cyan" to c("#2fdfe4"), "Blue" to c("#3f86ff"), "Violet" to c("#9a63ff"), "Pink" to c("#ff5fb0"), "Red" to c("#ff4a36"), "Amber" to c("#ffab3d"), "Green" to c("#35dd84"), "White" to c("#dfe8f0"))
         val NIGHT = listOf("Red" to c("#ff3a26"), "Amber" to c("#ff9a2e"), "Violet" to c("#9a63ff"), "Blue" to c("#3f86ff"), "Green" to c("#35dd84"), "White" to c("#dfe8f0"))
     }

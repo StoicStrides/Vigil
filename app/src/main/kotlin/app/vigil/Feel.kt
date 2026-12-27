@@ -40,12 +40,34 @@ class Feel(context: Context) {
         Kind.TURTLE -> send(VibrationEffect.EFFECT_DOUBLE_CLICK, P(PRIMITIVE_TICK, .6f), P(PRIMITIVE_TICK, .35f, 130))
         Kind.MANTA -> send(VibrationEffect.EFFECT_TICK, P(PRIMITIVE_QUICK_RISE, .45f), P(PRIMITIVE_QUICK_FALL, .35f, 60))
         Kind.ANGLER -> send(VibrationEffect.EFFECT_HEAVY_CLICK, P(PRIMITIVE_SPIN, .35f), P(PRIMITIVE_THUD, .8f))
+
+        Kind.COMET -> send(VibrationEffect.EFFECT_CLICK, P(PRIMITIVE_QUICK_RISE, .5f), P(PRIMITIVE_CLICK, .6f), P(PRIMITIVE_LOW_TICK, .3f, 50), P(PRIMITIVE_LOW_TICK, .15f, 60))
+        Kind.RINGED -> send(VibrationEffect.EFFECT_HEAVY_CLICK, P(PRIMITIVE_SLOW_RISE, .35f), P(PRIMITIVE_THUD, .35f))
+        // Its lamp, twice, a long way off.
+        Kind.PROBE -> send(VibrationEffect.EFFECT_DOUBLE_CLICK, P(PRIMITIVE_TICK, .5f), P(PRIMITIVE_TICK, .25f, 220))
+        // A heartbeat.
+        Kind.ASTRONAUT -> send(VibrationEffect.EFFECT_DOUBLE_CLICK, P(PRIMITIVE_THUD, .35f), P(PRIMITIVE_THUD, .55f, 110))
+        // Old metal, moving.
+        Kind.STATION -> send(VibrationEffect.EFFECT_HEAVY_CLICK, P(PRIMITIVE_CLICK, .35f), P(PRIMITIVE_SPIN, .25f, 30), P(PRIMITIVE_LOW_TICK, .5f))
+        Kind.GALAXY -> send(VibrationEffect.EFFECT_TICK, P(PRIMITIVE_SPIN, .3f), P(PRIMITIVE_SPIN, .15f))
+
+        // Three quick steps, a pounce, one heavy hoof, a head turning, a heavier step, and something that isn't there.
+        Kind.FOX -> send(VibrationEffect.EFFECT_DOUBLE_CLICK, P(PRIMITIVE_TICK, .4f), P(PRIMITIVE_TICK, .5f, 60), P(PRIMITIVE_TICK, .65f, 60))
+        Kind.LYNX -> send(VibrationEffect.EFFECT_CLICK, P(PRIMITIVE_LOW_TICK, .3f), P(PRIMITIVE_CLICK, .7f, 120))
+        Kind.STAG -> send(VibrationEffect.EFFECT_HEAVY_CLICK, P(PRIMITIVE_THUD, .9f))
+        Kind.OWL -> send(VibrationEffect.EFFECT_TICK, P(PRIMITIVE_QUICK_RISE, .3f), P(PRIMITIVE_LOW_TICK, .5f, 70))
+        Kind.WOLF -> send(VibrationEffect.EFFECT_HEAVY_CLICK, P(PRIMITIVE_SLOW_RISE, .3f), P(PRIMITIVE_CLICK, .8f))
+        Kind.OTHER -> send(VibrationEffect.EFFECT_TICK, P(PRIMITIVE_LOW_TICK, .12f), P(PRIMITIVE_SLOW_RISE, .18f, 180))
     }
 
     fun leave(k: Kind) = when (k) {
         Kind.WHALE -> send(VibrationEffect.EFFECT_HEAVY_CLICK, P(PRIMITIVE_THUD, .6f), P(PRIMITIVE_QUICK_FALL, .7f, 40))
         Kind.SQUID -> send(VibrationEffect.EFFECT_CLICK, P(PRIMITIVE_CLICK, 1f), P(PRIMITIVE_QUICK_FALL, .9f))
         Kind.JELLY -> send(VibrationEffect.EFFECT_TICK, P(PRIMITIVE_LOW_TICK, .4f), P(PRIMITIVE_LOW_TICK, .5f, 90), P(PRIMITIVE_LOW_TICK, .3f, 90))
+        Kind.COMET -> send(VibrationEffect.EFFECT_CLICK, P(PRIMITIVE_CLICK, .8f), P(PRIMITIVE_QUICK_FALL, .8f))
+        Kind.FOX, Kind.WOLF, Kind.LYNX, Kind.STAG -> send(VibrationEffect.EFFECT_DOUBLE_CLICK, P(PRIMITIVE_TICK, .7f), P(PRIMITIVE_TICK, .45f, 55), P(PRIMITIVE_TICK, .25f, 60), P(PRIMITIVE_LOW_TICK, .15f, 65))
+        Kind.OWL -> send(VibrationEffect.EFFECT_TICK, P(PRIMITIVE_QUICK_RISE, .35f), P(PRIMITIVE_QUICK_FALL, .3f), P(PRIMITIVE_QUICK_RISE, .2f, 40))
+        Kind.OTHER -> send(VibrationEffect.EFFECT_TICK, P(PRIMITIVE_SLOW_RISE, .15f))
         else -> send(VibrationEffect.EFFECT_CLICK, P(PRIMITIVE_CLICK, .5f), P(PRIMITIVE_QUICK_FALL, .55f))
     }
 

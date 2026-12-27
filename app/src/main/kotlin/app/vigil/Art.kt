@@ -2,6 +2,8 @@ package app.vigil
 
 import android.content.res.AssetManager
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Shader
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -10,13 +12,14 @@ import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sign
 import kotlin.math.sin
 
-private fun picture(assets: AssetManager, path: String): Bitmap =
+fun picture(assets: AssetManager, path: String): Bitmap =
     assets.open(path).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.HARDWARE })!! }
 
 /** One moving part of a creature, lit from each direction in turn. */
@@ -33,6 +36,8 @@ class Art(private val assets: AssetManager, private val ready: () -> Unit) {
     private val list = assets.open("art/parts.txt").bufferedReader().readLines().map { it.split(" ") }
     private val loaded = mutableMapOf<Kind, List<Part>>()
     private val coming = mutableSetOf<Kind>()
+    private var globe: Globe? = null
+    private val box = RectF()
     private val to = FloatArray(2)
     private val main = Handler(Looper.getMainLooper())
 
@@ -40,10 +45,11 @@ class Art(private val assets: AssetManager, private val ready: () -> Unit) {
 
     /** Gets these ready in the background, and forgets any that aren't in the sea. */
     fun keep(kinds: Set<Kind>) {
-        loaded.keys.retainAll(kinds)
+        loaded.keys.retainAll(kinds); if (Kind.RINGED !in kinds) globe = null
         for (kind in kinds) if (kind !in loaded && coming.add(kind)) loader.execute {
             val parts = list.filter { it[0] == kind.id }.map { l -> Part(l[1], l[2].toFloat(), l[3].toFloat(), l[4].toFloat(), l[5].toFloat(), List(l[6].toInt()) { picture(assets, "art/${kind.id}_${l[1]}_$it.webp") }) }
-            main.post { loaded[kind] = parts; coming -= kind; ready() }
+            val world = if (kind == Kind.RINGED) Globe(picture(assets, "art/ringed_map.webp")) else null
+            main.post { loaded[kind] = parts; if (world != null) globe = world; coming -= kind; ready() }
         }
     }
 
@@ -52,10 +58,18 @@ class Art(private val assets: AssetManager, private val ready: () -> Unit) {
      * [body] fades everything except the anglerfish's lure.
      */
     fun draw(c: Canvas, kind: Kind, t: Float, light: Float, alpha: Float, body: Float, paint: Paint) {
+        if (kind == Kind.GALAXY) { galaxy(c, t, alpha, paint); return }
         val turn = light.mod(360f) / 60; val one = turn.toInt() % 6; val between = turn - turn.toInt()
         for (p in loaded[kind] ?: return) {
-            val a = alpha * if (p.name == "lure") 1f else body
+            val a = alpha * when (p.name) { "lure" -> 1f; "lamp" -> body * blinking(kind, t); else -> body }
+            if (p.name == "shade") { paint.alpha = (a * 255).toInt(); globe?.draw(c, t, paint) }
             if (a < .008f) continue
+            if (kind.habitat == Habitat.SPACE && kind != Kind.COMET && kind != Kind.ASTRONAUT) {
+                // Nothing about these bends, so there's nothing to work out.
+                box.set(p.x, p.y, p.x + p.w, p.y + p.h); paint.alpha = (a * 255).toInt(); c.drawBitmap(p.lit[one % p.lit.size], null, box, paint)
+                if (p.lit.size > 1 && between > .03f) { paint.alpha = (a * between * 255).toInt(); c.drawBitmap(p.lit[(one + 1) % 6], null, box, paint) }
+                continue
+            }
             var i = 0
             for (r in 0..p.down) for (q in 0..p.across) { bend(kind, p.name, p.x + p.w * q / p.across, p.y + p.h * r / p.down, t); p.points[i++] = to[0]; p.points[i++] = to[1] }
             paint.alpha = (a * 255).toInt()
@@ -99,12 +113,44 @@ class Art(private val assets: AssetManager, private val ready: () -> Unit) {
             }
             Kind.WHALE -> if (part == "fin") turn(x, y, 38f, 18f, sin(t * .5f) * .17f + .08f * sin(t * .5f - 1) * unit((y - 18) / 40))
                 else if (x < 10) { val k = (10 - x) / 120; to[1] = y + sin(t * .75f - k * 1.5f) * k.pow(2) * 15 }
+            Kind.COMET -> if (part == "tail" && x < -20) { val far = (-20 - x) / 230; to[1] = y + sin(t * .9f + x * .021f) * far * 7 + sin(t * 2.1f + x * .06f) * far * 1.6f }
+            // The torn line trails after him, and his legs swing a little.
+            Kind.ASTRONAUT -> if (x < -34) { val far = (-34 - x) / 68; to[1] = y + sin(t * .7f + x * .05f) * far * 11; to[0] = x + cos(t * .5f) * far * 5 } else if (y > 26) { val far = unit((y - 26) / 54); to[0] = x + sin(t * .45f) * far * far * 5 }
+            else -> Unit
         }
     }
 
     private fun oar(x: Float, y: Float, cx: Float, cy: Float, side: Float, t: Float) { val out = unit((abs(x - cx) + abs(y - cy)) / 80); turn(x, y, cx, cy, side * (sin(t * 1.15f) * .36f + out * .3f * sin(t * 1.15f - 1.1f))) }
 
+    /** Seen face on, then tipped over, so that it can go round the way that a real one does. */
+    private fun galaxy(c: Canvas, t: Float, alpha: Float, paint: Paint) {
+        val p = loaded[Kind.GALAXY]?.firstOrNull() ?: return
+        c.save(); c.rotate(-24f); c.scale(1f, .40f); c.rotate(-t * 1.5f); box.set(p.x, p.y, p.x + p.w, p.y + p.h); paint.alpha = (alpha * 255).toInt(); c.drawBitmap(p.lit[0], null, box, paint); c.restore()
+    }
+
+    private fun blinking(kind: Kind, t: Float) = if (kind == Kind.PROBE) .12f + .88f * max(0f, sin(t * 1.4f)).pow(12) else .10f + .90f * max(max(0f, sin(t * 1.1f)).pow(18), max(0f, sin(t * 1.1f + .35f)).pow(18))
+
     companion object { private val loader = Executors.newSingleThreadExecutor { Thread(it, "art").apply { priority = Thread.MIN_PRIORITY + 1; isDaemon = true } } }
+}
+
+/** A map of a planet's clouds, wrapped round a ball so that it can turn. */
+private class Globe(private val map: Bitmap) {
+    private val across = 22; private val down = 14; private val r = 41.2f; private val lean = -.36f
+    private val at = FloatArray((across + 1) * (down + 1) * 2); private val on = FloatArray(at.size); private val order = ShortArray(across * down * 6)
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { shader = BitmapShader(map, Shader.TileMode.REPEAT, Shader.TileMode.CLAMP) }
+    init {
+        var i = 0; val s = sin(lean); val k = cos(lean)
+        // Closer together near the edge, where the ball curves away fastest.
+        for (v in 0..down) for (h in 0..across) { val la = asin((v / down.toFloat() * 2 - 1).let { it * (1 - 1e-4f) }); val lo = asin((h / across.toFloat() * 2 - 1) * (1 - 1e-4f)); val x = r * cos(la) * sin(lo); val y = r * sin(la); at[i] = x * k - y * s; at[i + 1] = x * s + y * k; on[i] = lo; on[i + 1] = (la / Math.PI.toFloat() + .5f) * map.height; i += 2 }
+        i = 0; for (v in 0 until down) for (h in 0 until across) { val a = v * (across + 1) + h; val b = a + across + 1; for (q in intArrayOf(a, a + 1, b, a + 1, b + 1, b)) order[i++] = q.toShort() }
+    }
+    private val now = FloatArray(at.size)
+    fun draw(c: Canvas, t: Float, like: Paint) {
+        val turn = 2f + t * .045f; val wide = map.width / (2 * Math.PI.toFloat()); var i = 0
+        while (i < on.size) { now[i] = (on[i] + turn) * wide; now[i + 1] = on[i + 1]; i += 2 }
+        paint.alpha = like.alpha; paint.colorFilter = like.colorFilter
+        c.drawVertices(Canvas.VertexMode.TRIANGLES, at.size, at, 0, now, 0, null, 0, order, 0, order.size, paint)
+    }
 }
 
 /** The clock's numbers, rendered as lit glass by tools/art/digits.py. */

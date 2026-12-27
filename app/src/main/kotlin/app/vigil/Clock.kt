@@ -30,7 +30,8 @@ import kotlin.math.log10
 /** The whole clock, for both of the ways that it can be on the screen: as an app, and as Android's screen saver. */
 class ClockScreen(context: Context, private val window: Window, demo: Boolean, private val settings: () -> Unit, private val close: () -> Unit) : FrameLayout(context), SensorEventListener {
     private val store = Store.of(context)
-    val ocean = OceanView(context, demo)
+    val sky = NightView(context, demo)
+    private val feel = Feel(context)
     private val strip = LinearLayout(context).apply { gravity = Gravity.CENTER; visibility = GONE }
     private val inside = FrameLayout(context)
     private val sensors = context.getSystemService(SensorManager::class.java)
@@ -39,10 +40,11 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
 
     init {
         setBackgroundColor(Color.BLACK)
-        inside.addView(ocean, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        inside.addView(sky, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         inside.addView(strip, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(22) })
         addView(inside)
-        ocean.onDark = { if (strip.visibility == VISIBLE) { removeCallbacks(hide); hide.run() } else show() }
+        sky.onPace = { pace(window, it) }
+        sky.onDark = { if (strip.visibility == VISIBLE) { removeCallbacks(hide); hide.run() } else show() }
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -52,12 +54,17 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
         fun add(text: String, on: Boolean = false, tap: () -> Unit) = strip.addView(Button(context).apply {
             this.text = text; isAllCaps = false; textSize = 16f; typeface = resources.getFont(R.font.saira_400); setTextColor(Color.parseColor(if (on) "#ffc545" else "#c3ced2")); stateListAnimator = null
             background = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = dp(26).toFloat(); setStroke(dp(1), Color.parseColor(if (on) "#ffc545" else "#4a565b")) }
-            setPadding(dp(22), 0, dp(22), 0); minHeight = dp(50); minimumHeight = dp(50); setOnClickListener { tap() }
+            setPadding(dp(22), 0, dp(22), 0); minHeight = dp(50); minimumHeight = dp(50); setOnClickListener { feel.press(); tap() }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(50)).apply { marginStart = dp(6); marginEnd = dp(6) })
         add(if (store.namesOnly) "Names only" else "Full messages", store.namesOnly) { store.namesOnly = !store.namesOnly; show() }
         add("Settings") { settings() }
         add("Close") { close() }
-        strip.animate().cancel(); strip.alpha = 1f; strip.visibility = VISIBLE; removeCallbacks(hide); postDelayed(hide, 7000)
+        strip.animate().cancel()
+        if (strip.visibility != VISIBLE) {
+            // They rise out of the dark one after another.
+            for (i in 0 until strip.childCount) strip.getChildAt(i).apply { alpha = 0f; translationY = dp(14).toFloat(); animate().alpha(1f).translationY(0f).setStartDelay(i * 55L).setDuration(320).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start() }
+        }
+        strip.alpha = 1f; strip.visibility = VISIBLE; removeCallbacks(hide); postDelayed(hide, 7000)
     }
 
     /** A screen saver can't turn the screen round, so if the phone thinks it's upright the clock turns itself. */
@@ -93,24 +100,33 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
         }
         val now = SystemClock.elapsedRealtime(); lux = if (lux < 0) e.values[0] else lux + (e.values[0] - lux) * .4f
         // Waits a few seconds and leaves a gap between the two, so that a passing shadow doesn't set it off.
-        if (lux < store.nightLux) { lightSince = 0; if (darkSince == 0L) darkSince = now; if (now - darkSince > 2500) ocean.dark = true }
-        else { darkSince = 0; if (lux > store.nightLux * 1.5f + 2) { if (lightSince == 0L) lightSince = now; if (now - lightSince > 2500) ocean.dark = false } }
+        if (lux < store.nightLux) { lightSince = 0; if (darkSince == 0L) darkSince = now; if (now - darkSince > 2500) sky.dark = true }
+        else { darkSince = 0; if (lux > store.nightLux * 1.5f + 2) { if (lightSince == 0L) lightSince = now; if (now - lightSince > 2500) sky.dark = false } }
         shine()
     }
 
     /** Sets how bright the screen is, from how bright the room is. */
     private fun shine() {
         if (lux < 0) return
-        val night = ocean.dark && store.night
+        val night = sky.dark && store.night
         val b = (if (night) lerp(.004f, .1f, store.nightLevel / 100f) else (.03f + .17f * log10(1 + lux)).coerceAtMost(.7f) * store.screen / 100f).coerceIn(.002f, 1f)
         val a = window.attributes
         if (abs(a.screenBrightness - b) > .012f || night && abs(a.screenBrightness - b) > .002f) { a.screenBrightness = b; window.attributes = a }
     }
 
     companion object {
+        /** The fastest that the screen can go while anything's moving, and the slowest while only the clock is on. */
+        fun pace(w: Window, want: Int) {
+            val screen = w.decorView.display ?: return; val now = screen.mode
+            val same = screen.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.sortedBy { it.refreshRate }
+            val best = (if (want == 0) same.firstOrNull() else same.firstOrNull { it.refreshRate > want - 2 } ?: same.lastOrNull()) ?: return
+            if (w.attributes.preferredDisplayModeId != best.modeId) w.attributes = w.attributes.apply { preferredDisplayModeId = best.modeId; preferredRefreshRate = best.refreshRate }
+            if (android.os.Build.VERSION.SDK_INT >= 35) w.setFrameRatePowerSavingsBalanced(want == 0)
+        }
+
         fun prepare(w: Window) {
             w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            w.attributes = w.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS; preferredRefreshRate = 60f }
+            w.attributes = w.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
             w.setDecorFitsSystemWindows(false)
             w.insetsController?.let { it.hide(WindowInsets.Type.systemBars()); it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
         }
@@ -142,7 +158,7 @@ class ClockActivity : Activity() {
         val demo = intent.getBooleanExtra("demo", false)
         screen = ClockScreen(this, window, demo, { startActivity(Intent(this, SettingsActivity::class.java)) }, { finish() })
         setContentView(screen); ClockScreen.prepare(window)
-        if (demo) screen.ocean.samples = OceanView.SAMPLES.take(3)
+        if (demo) screen.sky.samples = NightView.SAMPLES.take(intent.getIntExtra("many", 3))
         byCharger = intent.getBooleanExtra("charger", false)
         if (byCharger) registerReceiver(unplugged, IntentFilter(Intent.ACTION_POWER_DISCONNECTED))
     }
