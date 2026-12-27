@@ -1,0 +1,164 @@
+package app.vigil
+
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.BatteryManager
+import android.os.Bundle
+import android.os.SystemClock
+import android.service.dreams.DreamService
+import android.view.Gravity
+import android.view.View
+import android.view.Window
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import kotlin.math.abs
+import kotlin.math.log10
+
+/** The whole clock, for both of the ways that it can be on the screen: as an app, and as Android's screen saver. */
+class ClockScreen(context: Context, private val window: Window, demo: Boolean, private val settings: () -> Unit, private val close: () -> Unit) : FrameLayout(context), SensorEventListener {
+    private val store = Store.of(context)
+    val ocean = OceanView(context, demo)
+    private val strip = LinearLayout(context).apply { gravity = Gravity.CENTER; visibility = GONE }
+    private val inside = FrameLayout(context)
+    private val sensors = context.getSystemService(SensorManager::class.java)
+    private var lux = -1f; private var darkSince = 0L; private var lightSince = 0L; private var quarter = 90f
+    private val hide = Runnable { strip.animate().alpha(0f).setDuration(250).withEndAction { strip.visibility = GONE } }
+
+    init {
+        setBackgroundColor(Color.BLACK)
+        inside.addView(ocean, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        inside.addView(strip, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(22) })
+        addView(inside)
+        ocean.onDark = { if (strip.visibility == VISIBLE) { removeCallbacks(hide); hide.run() } else show() }
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun show() {
+        strip.removeAllViews()
+        fun add(text: String, on: Boolean = false, tap: () -> Unit) = strip.addView(Button(context).apply {
+            this.text = text; isAllCaps = false; textSize = 16f; typeface = resources.getFont(R.font.saira_400); setTextColor(Color.parseColor(if (on) "#ffc545" else "#c3ced2")); stateListAnimator = null
+            background = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = dp(26).toFloat(); setStroke(dp(1), Color.parseColor(if (on) "#ffc545" else "#4a565b")) }
+            setPadding(dp(22), 0, dp(22), 0); minHeight = dp(50); minimumHeight = dp(50); setOnClickListener { tap() }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(50)).apply { marginStart = dp(6); marginEnd = dp(6) })
+        add(if (store.namesOnly) "Names only" else "Full messages", store.namesOnly) { store.namesOnly = !store.namesOnly; show() }
+        add("Settings") { settings() }
+        add("Close") { close() }
+        strip.animate().cancel(); strip.alpha = 1f; strip.visibility = VISIBLE; removeCallbacks(hide); postDelayed(hide, 7000)
+    }
+
+    /** A screen saver can't turn the screen round, so if the phone thinks it's upright the clock turns itself. */
+    override fun onMeasure(w: Int, h: Int) {
+        val pw = MeasureSpec.getSize(w); val ph = MeasureSpec.getSize(h); val up = ph > pw
+        inside.measure(MeasureSpec.makeMeasureSpec(if (up) ph else pw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(if (up) pw else ph, MeasureSpec.EXACTLY))
+        inside.rotation = if (up) quarter else 0f
+        setMeasuredDimension(pw, ph)
+    }
+    override fun onLayout(ch: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val x = (r - l - inside.measuredWidth) / 2; val y = (b - t - inside.measuredHeight) / 2
+        inside.layout(x, y, x + inside.measuredWidth, y + inside.measuredHeight)
+    }
+
+    private val battery = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = Session.note(i) }
+
+    fun start() {
+        Session.begin()
+        context.registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        sensors.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, 1_000_000) }
+        sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        shine()
+    }
+
+    fun stop() { sensors.unregisterListener(this); runCatching { context.unregisterReceiver(battery) }; Session.end(store) }
+
+    override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    override fun onSensorChanged(e: SensorEvent) {
+        if (e.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+            // Only needed once, to know which way round it has been stood.
+            if (abs(e.values[0]) > 3) { quarter = if (e.values[0] > 0) 90f else -90f; requestLayout() }
+            sensors.unregisterListener(this, e.sensor); return
+        }
+        val now = SystemClock.elapsedRealtime(); lux = if (lux < 0) e.values[0] else lux + (e.values[0] - lux) * .4f
+        // Waits a few seconds and leaves a gap between the two, so that a passing shadow doesn't set it off.
+        if (lux < store.nightLux) { lightSince = 0; if (darkSince == 0L) darkSince = now; if (now - darkSince > 2500) ocean.dark = true }
+        else { darkSince = 0; if (lux > store.nightLux * 1.5f + 2) { if (lightSince == 0L) lightSince = now; if (now - lightSince > 2500) ocean.dark = false } }
+        shine()
+    }
+
+    /** Sets how bright the screen is, from how bright the room is. */
+    private fun shine() {
+        if (lux < 0) return
+        val night = ocean.dark && store.night
+        val b = (if (night) lerp(.004f, .1f, store.nightLevel / 100f) else (.03f + .17f * log10(1 + lux)).coerceAtMost(.7f) * store.screen / 100f).coerceIn(.002f, 1f)
+        val a = window.attributes
+        if (abs(a.screenBrightness - b) > .012f || night && abs(a.screenBrightness - b) > .002f) { a.screenBrightness = b; window.attributes = a }
+    }
+
+    companion object {
+        fun prepare(w: Window) {
+            w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            w.attributes = w.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS; preferredRefreshRate = 60f }
+            w.setDecorFitsSystemWindows(false)
+            w.insetsController?.let { it.hide(WindowInsets.Type.systemBars()); it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
+        }
+    }
+}
+
+/** How the battery and the heat went while the clock was on, so that it can be judged on a real phone. */
+object Session {
+    private var from = 0L; private var first = -1; private var now = -1; private var warm = 0; private var plug = 0
+    fun begin() { from = SystemClock.elapsedRealtime(); first = -1; warm = 0; plug = 0 }
+    fun note(i: Intent) {
+        now = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / i.getIntExtra(BatteryManager.EXTRA_SCALE, 100); if (first < 0) first = now
+        warm = maxOf(warm, i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)); plug = maxOf(plug, i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0))
+    }
+    fun end(s: Store) {
+        val m = (SystemClock.elapsedRealtime() - from) / 60_000
+        if (m < 5 || first < 0) return
+        s.session = "${if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min"} ${if (plug == BatteryManager.BATTERY_PLUGGED_WIRELESS) "on the wireless charger" else if (plug > 0) "plugged in" else "on battery"}. Battery went from $first% to $now%, and the warmest it got was %.1f°C.".format(warm / 10f)
+    }
+}
+
+class ClockActivity : Activity() {
+    private lateinit var screen: ClockScreen
+    private val unplugged = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = finish() }
+    private var byCharger = false
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        val demo = intent.getBooleanExtra("demo", false)
+        screen = ClockScreen(this, window, demo, { startActivity(Intent(this, SettingsActivity::class.java)) }, { finish() })
+        setContentView(screen); ClockScreen.prepare(window)
+        if (demo) screen.ocean.samples = OceanView.SAMPLES.take(3)
+        byCharger = intent.getBooleanExtra("charger", false)
+        if (byCharger) registerReceiver(unplugged, IntentFilter(Intent.ACTION_POWER_DISCONNECTED))
+    }
+    override fun onResume() { super.onResume(); screen.start() }
+    override fun onPause() { screen.stop(); super.onPause() }
+    override fun onDestroy() { if (byCharger) unregisterReceiver(unplugged); super.onDestroy() }
+    override fun onWindowFocusChanged(has: Boolean) { super.onWindowFocusChanged(has); if (has) ClockScreen.prepare(window) }
+}
+
+class ClockDream : DreamService() {
+    private var screen: ClockScreen? = null
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow(); isInteractive = true; isFullscreen = true; isScreenBright = true
+        screen = ClockScreen(this, window, false, { startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); wakeUp() }, { wakeUp() }).also { setContentView(it) }
+        ClockScreen.prepare(window)
+    }
+    override fun onDreamingStarted() { super.onDreamingStarted(); screen?.start() }
+    override fun onDreamingStopped() { screen?.stop(); super.onDreamingStopped() }
+}
