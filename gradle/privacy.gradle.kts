@@ -27,8 +27,8 @@ val checkPermissions = tasks.register("checkPermissions") {
     dependsOn("processReleaseMainManifest")
     inputs.file(manifest)
     doLast {
-        // Only for opening by itself on the wireless charger. There is no internet permission, and there must never be one.
-        val allowed = setOf("android.permission.SYSTEM_ALERT_WINDOW")
+        // For opening by itself on the wireless charger, and for haptics. There is no internet permission, and there must never be one.
+        val allowed = setOf("android.permission.SYSTEM_ALERT_WINDOW", "android.permission.VIBRATE")
         val asked = Regex("""<uses-permission[^>]*?android:name="([^"]+)"""").findAll(manifest.get().asFile.readText()).map { it.groupValues[1] }.toSet()
         check((asked - allowed).isEmpty()) { "Vigil would ask for ${asked - allowed}" }
     }

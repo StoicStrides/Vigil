@@ -100,6 +100,9 @@ class Swimmer(val kind: Kind, private val wide: Float, private val rnd: Random =
         if (gone()) { laps++; choose(others); start() }
     }
 
+    /** Turns to face the way it's being sent. */
+    fun face(way: Int) { dir = way }
+
     /** Keeps breathing, but stays where it is. */
     fun idle(dt: Float) { t += dt * .8f }
 

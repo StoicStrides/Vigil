@@ -5,6 +5,9 @@
          There's no internet permission, so nothing that Vigil sees can leave the phone. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <!-- For how things feel when you touch them. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <!-- To know the names of the apps that send notifications. -->
     <queries>
         <intent>

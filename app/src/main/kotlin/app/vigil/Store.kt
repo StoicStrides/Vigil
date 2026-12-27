@@ -5,6 +5,14 @@ import android.content.SharedPreferences
 import android.graphics.Color
 import org.json.JSONObject
 
+/** The settings that drawing needs, read once and kept, because looking them up again for every frame would be wasteful. */
+class Look(s: Store) {
+    val pulse = s.pulse; val colours = s.colours.toIntArray(); val darkest = s.darkest / 100f; val brightest = maxOf(s.darkest, s.brightest) / 100f; val steady = s.brightest / 100f; val breath = s.breath.toFloat()
+    val weight = s.weight; val clockSize = s.clockSize / 100f; val date = s.date
+    val moving = s.moving; val speed = s.speed / 100f; val matching = s.tint == "clock"; val frames = s.frames
+    val namesOnly = s.namesOnly; val night = s.night; val nightColour = s.nightColour; val nightLevel = s.nightLevel / 100f; val nightShow = s.nightShow
+}
+
 /** Everything that can be changed. It's all kept on this phone, and nowhere else. */
 class Store private constructor(private val prefs: SharedPreferences) {
     var pulse by text("pulse", "arrive")             // always, arrive, off
@@ -21,7 +29,11 @@ class Store private constructor(private val prefs: SharedPreferences) {
     var moving by flag("moving", true)
     var speed by number("speed", 100)
     var tint by text("tint", "own")                  // own, clock
-    var frames by number("frames", 20)
+    /** How many times a second creatures are drawn while they drift. Anything you touch always gets everything the screen has. */
+    var frames by number("frames", 120)
+
+    var haptics by flag("haptics", true)
+    var buzz by flag("buzz", false)
 
     var namesOnly by flag("namesOnly", false)
     var silentToo by flag("silentToo", false)
