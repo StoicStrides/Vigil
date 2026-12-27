@@ -48,6 +48,8 @@ def skin(kind, shape, seed):
     if kind == "squid": return .02 * noise(shape, .25 * f, seed) + .07 * noise(shape, 1.6 * f, seed + 1, 3)
     if kind == "scale": return .42 * np.minimum(cells(shape, 2.9 * f, seed), .34) / .34 + .04 * noise(shape, .3 * f, seed + 1)
     if kind == "shell": return .035 * noise(shape, .25 * f, seed) + .06 * noise(shape, 1.2 * f, seed + 1)
+    if kind == "nose": return .16 * np.minimum(cells(shape, .75 * f, seed), .4) + .03 * noise(shape, .3 * f, seed)
+    if kind == "bark": return .30 * noise(shape, .5 * f, seed, 1) + .16 * noise(shape, 1.4 * f, seed + 1) + .06 * noise(shape, .2 * f, seed + 2)
     return np.zeros(shape, np.float32)
 
 def picture(uri): return np.asarray(Image.open(io.BytesIO(base64.b64decode(uri))).convert("RGBA")).astype(np.float32) / 255
