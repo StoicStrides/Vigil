@@ -95,6 +95,8 @@ class Wood(private val assets: AssetManager, private val ready: () -> Unit) {
     }
 
     companion object {
+        /** How far the trees can go each way before you'd see where they end. */
+        fun room(wide: Float) = (MIDDLE - wide / 2 - 1).coerceIn(0f, 30f)
         const val MOST = 8; private const val KEY = 7 + MOST * 3; private const val MIDDLE = 480f
         private val ROWS = listOf("back", "mid", "front")
         private const val MIX = """

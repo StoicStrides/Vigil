@@ -3,6 +3,7 @@ package app.vigil
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** The settings that drawing needs, read once and kept, because looking them up again for every frame would be wasteful. */
@@ -12,6 +13,11 @@ class Look(s: Store) {
     val weight = s.weight; val clockSize = s.clockSize / 100f; val date = s.date
     val moving = s.moving; val speed = s.speed / 100f; val matching = s.tint == "clock"; val frames = s.frames
     val moon = s.moon / 100f; val eyeLight = s.eyeLight
+    val style = Style.of(s.style); val power = Power.of(s.power); val powerWhen = s.powerWhen; val turn = s.turn; val atX = s.atX.toFloat(); val atY = s.atY.toFloat(); val alarm = s.alarm; val seconds = s.seconds
+    /** Anyone's own colour, unless it's been changed: 0 is their own, 1 is the clock's, and anything else is a colour. */
+    val nameInk = s.nameInk; val textInk = s.textInk; val textSize = s.textSize / 100f
+    val busy = s.busy; val realMoon = s.realMoon
+    val bend = s.bend; val meteors = s.meteors; val surge = s.surge; val wake = s.wake; val daylight = s.daylight
     val namesOnly = s.namesOnly; val night = s.night; val nightColour = s.nightColour; val nightLevel = s.nightLevel / 100f; val nightShow = s.nightShow
 }
 
@@ -23,6 +29,26 @@ class Store private constructor(private val prefs: SharedPreferences) {
         set(v) { scene = v.id }
 
     var pulse by text("pulse", "arrive")             // always, arrive, off
+    /** Each scene keeps its own clock, battery and colours. What you choose in one leaves the others alone. */
+    var style by scoped("style", Style.GLASS.id)
+    var power by scoped("power", Power.OFF.id)
+    var powerWhen by text("powerWhen", "always")     // always, charging, low, touch
+    var atX by scopedNumber("atX", 0)
+    var atY by scopedNumber("atY", 0)
+    var turn by text("turn", "roll")                 // roll, fade, sink, dust
+    var alarm by flag("alarm", false)
+    var seconds by flag("seconds", false)
+    /** What colour names and messages are: 0 is that person's, 1 is the clock's, 2 is soft white, and anything else is a colour. */
+    var nameInk by number("nameInk", 0)
+    var textInk by number("textInk", 2)
+    var textSize by number("textSize", 100)
+    var busy by number("busy", 8)
+    var realMoon by flag("realMoon", false)
+    var bend by flag("bend", true)
+    var meteors by flag("meteors", true)
+    var surge by flag("surge", true)
+    var wake by flag("wake", true)
+    var daylight by flag("daylight", true)
     /** Each scene keeps colours of its own. */
     var colours: List<Int>
         get() = prefs.getString("colours:" + scene, null)?.split(",")?.mapNotNull { it.toIntOrNull() }?.ifEmpty { null } ?: world.colours
@@ -33,8 +59,8 @@ class Store private constructor(private val prefs: SharedPreferences) {
     var darkest by number("darkest", 55)
     var brightest by number("brightest", 100)
     var breath by number("breath", 8)
-    var weight by number("weight", 200)
-    var clockSize by number("clockSize", 100)
+    var weight by scopedNumber("weight", 200)
+    var clockSize by scopedNumber("clockSize", 100)
     var date by flag("date", false)
 
     var moving by flag("moving", true)
@@ -63,8 +89,14 @@ class Store private constructor(private val prefs: SharedPreferences) {
 
     /** Who is which creature, in each kind of place. "none" means that they're never shown. */
     private fun who() = JSONObject(prefs.getString("who", null) ?: "{}")
-    class Person(val key: String, val name: String, val creature: String)
-    fun people(h: Habitat): List<Person> = who().let { w -> w.keys().asSequence().map { k -> w.getJSONObject(k).let { Person(k, it.getString("name"), if (it.optBoolean("hidden")) "none" else it.optString(h.name, "")) } }.toList().sortedBy { it.name.lowercase() } }
+    /** [pace] is -1 for slower than everybody else and 1 for faster. [from] is the side they come from, -1 for the left and 1 for the right.
+     * [ink] is 0 for whatever colour their creature is. [near] is -1 for far away, 0 for as usual, and 1 for close. [buzz] is whether the phone buzzes for them. */
+    class Person(val key: String, val name: String, val creature: String, val ink: Int = 0, val near: Int = 0, val buzz: Boolean = false, val pace: Int = 0, val from: Int = 0)
+    private fun person(k: String, o: JSONObject, h: Habitat) = Person(k, o.optString("name"), if (o.optBoolean("hidden")) "none" else o.optString(h.name, ""), o.optInt("ink"), o.optInt("near"), o.optBoolean("buzz"), o.optInt("pace"), o.optInt("from"))
+    /** What's been chosen for one person, if anything has. */
+    fun person(key: String, h: Habitat): Person? = who().optJSONObject(key)?.let { person(key, it, h) }
+    fun change(p: Person, ink: Int = p.ink, near: Int = p.near, buzz: Boolean = p.buzz, pace: Int = p.pace, from: Int = p.from) { val w = who(); val o = w.optJSONObject(p.key) ?: JSONObject().put("name", p.name); o.put("ink", ink).put("near", near).put("buzz", buzz).put("pace", pace).put("from", from); prefs.edit().putString("who", w.put(p.key, o).toString()).apply() }
+    fun people(h: Habitat): List<Person> = who().let { w -> w.keys().asSequence().map { k -> person(k, w.getJSONObject(k), h) }.toList().sortedBy { it.name.lowercase() } }
     /** For when somebody new turns up: [creature] is one of the ids, or "none". */
     fun setWho(key: String, name: String, h: Habitat, creature: String) { val w = who(); val p = w.optJSONObject(key) ?: JSONObject(); p.put("name", name); if (creature == "none") p.put("hidden", true) else { p.put("hidden", false); p.put(h.name, creature) }; prefs.edit().putString("who", w.put(key, p).toString()).apply() }
     fun forgetEveryone() = prefs.edit().remove("who").apply()
@@ -77,12 +109,39 @@ class Store private constructor(private val prefs: SharedPreferences) {
         return kinds.minBy { used[it.id] ?: 0 }.also { setWho(key, name, h, it.id) }
     }
 
+    // Looks: a whole set-up, kept under a name
+
+    /** [from] is the hour that it puts itself on, or -1 if it never does. */
+    class Saved(val name: String, val from: Int, val all: JSONObject)
+    private fun shelf() = JSONArray(prefs.getString("looks", null) ?: "[]")
+    fun looks(): List<Saved> = shelf().let { a -> List(a.length()) { a.getJSONObject(it).let { o -> Saved(o.getString("name"), o.optInt("from", -1), o.getJSONObject("all")) } } }
+    private fun keep(l: List<Saved>) = prefs.edit().putString("looks", JSONArray(l.map { JSONObject().put("name", it.name).put("from", it.from).put("all", it.all) }).toString()).apply()
+    var wearing by text("wearing", "")
+    fun save(name: String) { val o = JSONObject(); for ((k, v) in prefs.all) if (k.substringBefore('@').substringBefore(':') in WORN) o.put(k, v); keep(looks().filter { it.name != name } + Saved(name, looks().firstOrNull { it.name == name }?.from ?: -1, o)); wearing = name }
+    fun wear(l: Saved) {
+        val e = prefs.edit(); for (k in prefs.all.keys) if (k.substringBefore('@').substringBefore(':') in WORN) e.remove(k)
+        for (k in l.all.keys()) when (val v = l.all.get(k)) { is Boolean -> e.putBoolean(k, v); is Int -> e.putInt(k, v); is String -> e.putString(k, v) }
+        e.putString("wearing", l.name).apply()
+    }
+    fun drop(name: String) = keep(looks().filter { it.name != name })
+    fun time(name: String, from: Int) = keep(looks().map { if (it.name == name) Saved(it.name, from, it.all) else it })
+    /** Puts on the look that starts at this hour, if one does. */
+    fun onTheHour(hour: Int) { looks().firstOrNull { it.from == hour && it.name != wearing }?.let(::wear) }
+
     fun listen(l: SharedPreferences.OnSharedPreferenceChangeListener) = prefs.registerOnSharedPreferenceChangeListener(l)
     fun ignore(l: SharedPreferences.OnSharedPreferenceChangeListener) = prefs.unregisterOnSharedPreferenceChangeListener(l)
 
     private fun text(k: String, d: String) = object : kotlin.properties.ReadWriteProperty<Store, String> {
         override fun getValue(thisRef: Store, property: kotlin.reflect.KProperty<*>) = prefs.getString(k, d) ?: d
         override fun setValue(thisRef: Store, property: kotlin.reflect.KProperty<*>, value: String) = prefs.edit().putString(k, value).apply()
+    }
+    private fun scoped(k: String, d: String) = object : kotlin.properties.ReadWriteProperty<Store, String> {
+        override fun getValue(thisRef: Store, property: kotlin.reflect.KProperty<*>) = prefs.getString("$k@$scene", null) ?: prefs.getString(k, d) ?: d
+        override fun setValue(thisRef: Store, property: kotlin.reflect.KProperty<*>, value: String) = prefs.edit().putString("$k@$scene", value).apply()
+    }
+    private fun scopedNumber(k: String, d: Int) = object : kotlin.properties.ReadWriteProperty<Store, Int> {
+        override fun getValue(thisRef: Store, property: kotlin.reflect.KProperty<*>) = prefs.getInt("$k@$scene", prefs.getInt(k, d))
+        override fun setValue(thisRef: Store, property: kotlin.reflect.KProperty<*>, value: Int) = prefs.edit().putInt("$k@$scene", value).apply()
     }
     private fun number(k: String, d: Int) = object : kotlin.properties.ReadWriteProperty<Store, Int> {
         override fun getValue(thisRef: Store, property: kotlin.reflect.KProperty<*>) = prefs.getInt(k, d)
@@ -97,6 +156,8 @@ class Store private constructor(private val prefs: SharedPreferences) {
         private var one: Store? = null
         fun of(c: Context) = one ?: Store(c.applicationContext.getSharedPreferences("vigil", Context.MODE_PRIVATE)).also { one = it }
         private fun c(s: String) = Color.parseColor(s)
+        /** Everything that a look remembers. What's private, or about this phone, is left alone. */
+        private val WORN = setOf("scene", "style", "power", "powerWhen", "atX", "atY", "turn", "alarm", "seconds", "nameInk", "textInk", "textSize", "busy", "realMoon", "bend", "meteors", "surge", "wake", "daylight", "pulse", "colours", "moon", "eyeLight", "darkest", "brightest", "breath", "weight", "clockSize", "date", "moving", "speed", "tint")
         private val NAMES = listOf("First", "Second", "Third")
         /** The scene's own colours come first, then everything else. */
         fun palette(w: World) = w.colours.mapIndexed { i, c -> "${NAMES[i]} of the scene's own" to c } + CLOCK.filter { it.second !in w.colours }

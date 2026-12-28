@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -33,6 +32,7 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
     val sky = NightView(context, demo)
     private val feel = Feel(context)
     private val strip = LinearLayout(context).apply { gravity = Gravity.CENTER; visibility = GONE }
+    private val edit = Edit(context, store, feel, settings) { change(false) }
     private val inside = FrameLayout(context)
     private val sensors = context.getSystemService(SensorManager::class.java)
     private var seen = 0f; private var lux = -1f; private val settle = Runnable { judge() }; private var darkSince = 0L; private var lightSince = 0L; private var quarter = 90f
@@ -42,22 +42,28 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
         setBackgroundColor(Color.BLACK)
         inside.addView(sky, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         inside.addView(strip, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(22) })
-        addView(inside)
+        inside.addView(edit, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)); addView(inside)
+        sky.onHold = { change(true) }
+        sky.onSwipe = { way -> val l = store.looks(); feel.edge(); if (l.size > 1) store.wear(l[(l.indexOfFirst { it.name == store.wearing } + way).mod(l.size)]) else store.world = World.entries.let { it[(it.indexOf(store.world) + way).mod(it.size)] } }
         sky.onPace = { pace(window, it) }
         sky.onDark = { if (strip.visibility == VISIBLE) { removeCallbacks(hide); hide.run() } else show() }
     }
+
+    /** Holding the clock brings up everything that can be changed about it. */
+    fun change(on: Boolean) { if (on == sky.editing) return; sky.editing = on; if (on) { removeCallbacks(hide); strip.visibility = GONE; edit.open() } else edit.shut() }
+    val changing get() = sky.editing
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun show() {
         strip.removeAllViews()
         fun add(text: String, on: Boolean = false, tap: () -> Unit) = strip.addView(Button(context).apply {
-            this.text = text; isAllCaps = false; textSize = 16f; typeface = resources.getFont(R.font.saira_400); setTextColor(Color.parseColor(if (on) "#ffc545" else "#c3ced2")); stateListAnimator = null
-            background = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = dp(26).toFloat(); setStroke(dp(1), Color.parseColor(if (on) "#ffc545" else "#4a565b")) }
-            setPadding(dp(22), 0, dp(22), 0); minHeight = dp(50); minimumHeight = dp(50); setOnClickListener { feel.press(); tap() }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(50)).apply { marginStart = dp(6); marginEnd = dp(6) })
-        add(if (store.namesOnly) "Names only" else "Full messages", store.namesOnly) { store.namesOnly = !store.namesOnly; show() }
-        add("Settings") { settings() }
+            this.text = text; isAllCaps = false; textSize = 16f; typeface = resources.getFont(R.font.saira_400); setTextColor(if (on) store.colours.last() else Color.parseColor("#a9b5ba")); stateListAnimator = null; background = null; setShadowLayer(dp(5).toFloat(), 0f, 0f, Color.BLACK)
+            setPadding(dp(18), 0, dp(18), 0); minWidth = 0; minimumWidth = 0; minHeight = dp(50); minimumHeight = dp(50); setOnClickListener { feel.press(); tap() }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(50)))
+        add(if (store.namesOnly) "Names only" else "Whole messages", store.namesOnly) { store.namesOnly = !store.namesOnly; show() }
+        add("Change the clock") { change(true) }
+        add("Set-up") { settings() }
         add("Close") { close() }
         strip.animate().cancel()
         if (strip.visibility != VISIBLE) {
@@ -79,7 +85,16 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
         inside.layout(x, y, x + inside.measuredWidth, y + inside.measuredHeight)
     }
 
-    private val battery = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = Session.note(i) }
+    private var plugged = false; private var known = false
+    /** Android sends this whenever anything about the battery changes, so nothing has to be asked. */
+    private val battery = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { Session.note(i); if (test == null) read(i) } }
+    /** A pretend battery, for trying things out with. */
+    var test: Charge? = null; set(v) { field = v; if (v != null) sky.power(v) }
+    private fun read(i: Intent) {
+        val on = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0; val left = if (on) runCatching { context.getSystemService(BatteryManager::class.java).computeChargeTimeRemaining() }.getOrDefault(-1L) else -1L
+        sky.power(Charge((i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) / i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).toFloat()).coerceIn(0f, 1f), on, if (left > 0) (left / 60_000).toInt() + 1 else -1))
+        if (known && plugged && !on) sky.startle(); plugged = on; known = true
+    }
 
     fun start() {
         Session.begin()
@@ -89,7 +104,7 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
         shine()
     }
 
-    fun stop() { sensors.unregisterListener(this); removeCallbacks(settle); runCatching { context.unregisterReceiver(battery) }; Session.end(store) }
+    fun stop() { change(false); sensors.unregisterListener(this); removeCallbacks(settle); runCatching { context.unregisterReceiver(battery) }; Session.end(store) }
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) {
@@ -158,7 +173,7 @@ object Session {
     fun end(s: Store) {
         val m = (SystemClock.elapsedRealtime() - from) / 60_000
         if (m < 5 || first < 0) return
-        s.session = "${if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min"} ${if (plug == BatteryManager.BATTERY_PLUGGED_WIRELESS) "on the wireless charger" else if (plug > 0) "plugged in" else "on battery"}. Battery went from $first% to $now%, and the warmest it got was %.1f°C.".format(warm / 10f)
+        s.session = "${if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min"} ${if (plug == BatteryManager.BATTERY_PLUGGED_WIRELESS) "on the wireless charger" else if (plug > 0) "plugged in" else "on battery"}. Battery went from $first% to $now%, and the warmest it got was ${"%.1f".format(warm / 10f)}°C."
     }
 }
 
@@ -173,10 +188,14 @@ class ClockActivity : Activity() {
         screen = ClockScreen(this, window, demo, { startActivity(Intent(this, SettingsActivity::class.java)) }, { finish() })
         setContentView(screen); ClockScreen.prepare(window)
         if (demo) screen.sky.samples = NightView.SAMPLES.take(intent.getIntExtra("many", 3))
+        intent.getIntExtra("battery", -1).let { if (demo && it >= 0) screen.test = Charge(it / 100f, intent.getBooleanExtra("charging", true), 33) }
+        if (demo && intent.getBooleanExtra("visitor", false)) screen.sky.postDelayed({ screen.sky.passBy() }, 3000)
         val peek = intent.getIntExtra("peek", -1); if (demo && peek >= 0) screen.sky.postDelayed({ screen.sky.peek(peek) }, 6000)
+        if (intent.getBooleanExtra("change", false)) screen.postDelayed({ screen.change(true) }, 700)
         byCharger = intent.getBooleanExtra("charger", false)
         if (byCharger) registerReceiver(unplugged, IntentFilter(Intent.ACTION_POWER_DISCONNECTED))
     }
+    @Deprecated("Android's newer way needs a library") override fun onBackPressed() { if (screen.changing) screen.change(false) else @Suppress("DEPRECATION") super.onBackPressed() }
     override fun onResume() { super.onResume(); screen.start() }
     override fun onPause() { screen.stop(); super.onPause() }
     override fun onDestroy() { if (byCharger) unregisterReceiver(unplugged); super.onDestroy() }

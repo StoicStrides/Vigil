@@ -22,6 +22,18 @@ import kotlin.math.sin
 fun picture(assets: AssetManager, path: String): Bitmap =
     assets.open(path).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.HARDWARE })!! }
 
+/** A picture with fine detail at several sizes, so that whatever size it's shown, its hairs and veins stay smooth instead of sparkling. */
+class Fine(assets: AssetManager, path: String, fewer: Boolean) {
+    private val all: List<Bitmap>; val shape: Float
+    init {
+        var b = assets.open(path).use { BitmapFactory.decodeStream(it)!! }; shape = b.height / b.width.toFloat(); val l = mutableListOf(b.copy(Bitmap.Config.HARDWARE, false))
+        if (!fewer) while (b.width > 180) { b = Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true); l += b.copy(Bitmap.Config.HARDWARE, false) }
+        all = l
+    }
+    /** The one to use for something this many pixels across. */
+    fun at(across: Float): Bitmap { var n = 0; while (n + 1 < all.size && all[n + 1].width >= across * .96f) n++; return all[n] }
+}
+
 /** One moving part of a creature, lit from each direction in turn. */
 class Part(val name: String, val x: Float, val y: Float, val w: Float, val h: Float, val lit: List<Bitmap>) {
     val across = max(2, (w / 9).toInt()); val down = max(2, (h / 9).toInt())

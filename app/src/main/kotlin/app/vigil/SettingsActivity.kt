@@ -93,53 +93,19 @@ class SettingsActivity : Activity(), SensorEventListener {
             }
         }
 
-        head("Scene")
-        scenes()
+        head("How it looks")
+        note("Hold a finger on the clock. Everything about it can be changed there while you watch: the scene, the numbers, the battery, colours, messages and what happens at night. Swipe across the dark for the next look.")
+        row { it.addView(pill("Change it now") { startActivity(Intent(this, ClockActivity::class.java).putExtra("demo", true).putExtra("change", true)) }, share()) }
 
-        if (store.world == World.FOREST) {
-            slide("Moonlight", 15, 100, store.moon, "%") { store.moon = it }
-            choose("Light from their eyes", listOf("own" to "Their colour", "plain" to "Plain"), store.eyeLight) { store.eyeLight = it }
-        }
-
-        head("Clock")
-        choose("Pulse", listOf("always" to "Always", "arrive" to "On arrival", "off" to "Off"), store.pulse) { store.pulse = it; build() }
-        if (store.pulse == "off") colours("Colour", Store.palette(store.world), { listOf(store.colours.last()) }) { c -> store.colours = store.colours - c + c }
-        else colours("Colours it breathes through", Store.palette(store.world), { store.colours }) { c -> store.colours = if (c in store.colours) (store.colours - c).ifEmpty { store.colours } else store.colours + c }
-        if (store.pulse != "off") {
-            slide("Darkest", 10, 80, store.darkest, "%") { store.darkest = it }
-            slide("Brightest", 30, 100, store.brightest, "%") { store.brightest = it }
-            slide("One breath", 4, 30, store.breath, " seconds") { store.breath = it }
-        } else slide("Brightness", 10, 100, store.brightest, "%") { store.brightest = it }
-        choose("Numbers", listOf(200 to "Thin", 300 to "Light", 400 to "Regular", 500 to "Bold"), store.weight) { store.weight = it }
-        slide("Size", 60, 115, store.clockSize, "%") { store.clockSize = it }
-        switch("Show the date", store.date) { store.date = it }
-
-        val (many, one) = when (store.world.habitat) { Habitat.SEA -> "Creatures" to "creature"; Habitat.SPACE -> "Objects" to "object"; Habitat.WOOD -> "Animals" to "animal" }
-        head(many)
-        switch("Keep them moving", store.moving, "They cross slowly, leave one side and come back on the other. Turning this off uses less battery.") { store.moving = it; build() }
-        if (store.moving) slide("Speed", 40, 250, store.speed, "%") { store.speed = it }
-        choose("Colours", listOf("own" to "Their own", "clock" to "Match the clock"), store.tint) { store.tint = it }
+        val one = store.world.habitat.one; val many = store.world.habitat.many
+        head("People")
         val known = store.people(store.world.habitat).size
-        link("Who's which $one", if (known == 0) "Fills in as people write to you" else "$known so far") { who(one) }
-
-        head("Notifications")
-        choose("When you tap one", listOf(false to "Full message", true to "Name only"), store.namesOnly) { store.namesOnly = it }
-        note("You can also switch this from the clock: tap the dark, then the first button.")
-        switch("Silent ones too", store.silentToo) { store.silentToo = it; Inbox.listener?.reread() }
+        link("Everyone who writes to you", if (known == 0) "Fills in as they do" else "$known so far. Choose which $one they are, their colour, how close they come and who buzzes") { who(one) }
+        switch("Silent notifications too", store.silentToo) { store.silentToo = it; Inbox.listener?.reread() }
 
         head("Touch")
-        switch("Haptics", store.haptics, "Each $one feels different when you touch it.") { store.haptics = it; build() }
-        if (store.haptics) switch("Buzz when something arrives", store.buzz, "It may rattle on a hard stand.") { store.buzz = it }
-
-        head("In a dim room")
-        switch("Change colour when it's dim", store.night) { store.night = it; build() }
-        if (store.night) {
-            colours("Colour", Store.NIGHT, { listOf(store.nightColour) }) { store.nightColour = it }
-            slide("Change when the room is darker than", 1, 60, store.nightLux, "") { store.nightLux = it }
-            luxText = note("Stand the phone where it will be, and this shows how bright the room is.")
-            slide("Brightness", 5, 100, store.nightLevel, "%") { store.nightLevel = it }
-            choose("Notifications", listOf("same" to "As usual", "names" to "Names only", "nothing" to "Hide them"), store.nightShow) { store.nightShow = it }
-        }
+        switch("Haptics", store.haptics, "$many and everything else feel different under your finger.") { store.haptics = it; build() }
+        if (store.haptics) switch("Buzz when anybody writes", store.buzz, "It may rattle on a hard stand. You can choose just a few people instead, above.") { store.buzz = it }
 
         head("On the charger")
         switch("Open by itself on the wireless charger", store.autoOpen && Settings.canDrawOverlays(this), "Android only allows this for apps that may appear on top of others, so it asks you for that first.") {
@@ -148,43 +114,36 @@ class SettingsActivity : Activity(), SensorEventListener {
         link("Use it as the screen saver instead", "Opens Android's own setting, if your phone has it") { runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) }.onFailure { AlertDialog.Builder(this).setMessage("This phone doesn't offer Android's screen saver setting.").setPositiveButton("OK", null).show() } }
 
         head("Screen and battery")
-        slide("Overall brightness", 30, 200, store.screen, "%") { store.screen = it }
         choose("Smoothness while they drift", listOf(30 to "30 Hz", 60 to "60 Hz", 120 to "120 Hz"), store.frames) { store.frames = it }
         note("Lower is cooler and easier on the battery. Anything you touch is always as smooth as the screen can go, and with only the clock on it draws once a minute.")
+        luxText = note("Stand the phone where it will be, and this shows how bright the room is.")
         note(store.session.ifEmpty { "After the clock has been on for a few minutes, how the battery and heat went shows here." }.let { if (store.session.isEmpty()) it else "Last time: $it" })
 
         // The page settles into place the first time you see it.
         if (fresh) { fresh = false; for (i in 0 until minOf(14, list.childCount)) list.getChildAt(i).apply { alpha = 0f; translationY = dp(22).toFloat(); animate().alpha(1f).translationY(0f).setStartDelay(60 + i * 35L).setDuration(420).setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).start() } }
     }
 
-    /** The scenes, each with a picture of what it's like. */
-    private fun scenes() {
-        val line = LinearLayout(this); val all = mutableListOf<Pair<View, World>>()
-        fun paint() = all.forEach { (v, w) -> val on = w == store.world; v.isSelected = on; (v as LinearLayout).getChildAt(0).foreground = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setStroke(dp(if (on) 2 else 1), if (on) bright else edge) }; (v.getChildAt(1) as TextView).setTextColor(if (on) bright else soft) }
-        val side = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; addView(line) }
-        World.entries.forEach { w ->
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; contentDescription = w.label; isFocusable = true
-                val shot = runCatching { assets.open("scene/card_${w.id}.webp").use { android.graphics.BitmapFactory.decodeStream(it) } }.getOrNull()
-                addView(android.widget.ImageView(context).apply { setImageBitmap(shot); scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; background = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = dp(14).toFloat() }; clipToOutline = true }, LinearLayout.LayoutParams(dp(176), dp(80)))
-                addView(words(w.label, 15f, soft).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(176), ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-                setOnClickListener { if (w != store.world) { feel.press(); store.world = w; paint(); val at = side.scrollX; build(); sceneAt = at } }
-                setOnTouchListener { v, e -> when (e.actionMasked) { android.view.MotionEvent.ACTION_DOWN -> v.animate().scaleX(.96f).scaleY(.96f).setDuration(90).start(); android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(android.view.animation.OvershootInterpolator(3f)).start() }; false }
-            }
-            all += card to w; line.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(12) })
-        }
-        paint(); put(side, 14); side.post { side.scrollTo(sceneAt, 0) }
-    }
-    private var sceneAt = 0
-
     private fun who(one: String) {
-        val here = store.world.habitat; val people = store.people(here)
-        if (people.isEmpty()) { AlertDialog.Builder(this).setMessage("Nobody yet. Everyone who writes to you gets ${if (one == "creature") "a" else "an"} $one of their own, and you can change it here.").setPositiveButton("OK", null).show(); return }
-        fun name(id: String) = if (id == "none") "Not shown" else Kind.entries.firstOrNull { it.id == id }?.label ?: "Not met here yet"
-        AlertDialog.Builder(this).setTitle("Who's which $one").setItems(people.map { "${it.name}  ·  ${name(it.creature)}" }.toTypedArray()) { _, i ->
-            val p = people[i]; val ids = Kind.entries.filter { it.habitat == here }.map { it.id } + "none"
-            AlertDialog.Builder(this).setTitle(p.name).setSingleChoiceItems(ids.map { name(it) }.toTypedArray(), ids.indexOf(p.creature)) { d, n -> feel.press(); store.setWho(p.key, p.name, here, ids[n]); d.dismiss(); who(one) }.show()
-        }.setNegativeButton("Forget everyone") { _, _ -> store.forgetEveryone(); build() }.setPositiveButton("Done") { _, _ -> build() }.show()
+        val here = store.world.habitat; val people = store.people(here); val a = if (one[0] in "aeiou") "an" else "a"
+        if (people.isEmpty()) { AlertDialog.Builder(this).setMessage("Nobody yet. Everyone who writes to you gets $a $one of their own, and you can change it here.").setPositiveButton("OK", null).show(); return }
+        AlertDialog.Builder(this).setTitle("People").setItems(people.map { "${it.name}  ·  ${named(it.creature)}" }.toTypedArray()) { _, i -> person(people[i].key, one) }.setNegativeButton("Forget everyone") { _, _ -> store.forgetEveryone(); build() }.setPositiveButton("Done") { _, _ -> build() }.show()
+    }
+    private fun named(id: String) = if (id == "none") "Not shown" else Kind.entries.firstOrNull { it.id == id }?.label ?: "Not met here yet"
+
+    /** Everything that can be different about one person. */
+    private fun person(key: String, one: String) {
+        val here = store.world.habitat; val p = store.person(key, here) ?: return; val near = listOf("Far away", "As usual", "Close"); val pace = listOf("Slowly", "As usual", "Quickly"); val from = listOf("The left", "Either side", "The right"); val inks = listOf("Its own" to 0) + Store.CLOCK
+        fun ask(title: String, all: List<String>, now: Int, pick: (Int) -> Unit) = AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(all.toTypedArray(), now) { d, n -> feel.press(); pick(n); d.dismiss(); person(key, one) }.setOnCancelListener { person(key, one) }.show()
+        AlertDialog.Builder(this).setTitle(p.name).setItems(arrayOf("${one.replaceFirstChar { it.uppercase() }}:  ${named(p.creature)}", "Colour:  ${inks.firstOrNull { it.second == p.ink }?.first ?: "Its own"}", "How close:  ${near[p.near + 1]}", "Moves:  ${pace[p.pace + 1]}", "Comes from:  ${from[p.from + 1]}", "Buzz when they write:  ${if (p.buzz) "Yes" else "No"}")) { _, i ->
+            when (i) {
+                0 -> { val ids = Kind.entries.filter { it.habitat == here }.map { it.id } + "none"; ask(p.name, ids.map { named(it) }, ids.indexOf(p.creature)) { store.setWho(key, p.name, here, ids[it]) } }
+                1 -> ask("Colour for ${p.name}", inks.map { it.first }, inks.indexOfFirst { it.second == p.ink }) { store.change(p, ink = inks[it].second) }
+                2 -> ask("How close ${p.name} comes", near, p.near + 1) { store.change(p, near = it - 1) }
+                3 -> ask("How ${p.name} moves", pace, p.pace + 1) { store.change(p, pace = it - 1) }
+                4 -> ask("Which side ${p.name} comes from", from, p.from + 1) { store.change(p, from = it - 1) }
+                else -> { store.change(p, buzz = !p.buzz); person(key, one) }
+            }
+        }.setPositiveButton("Back") { _, _ -> who(one) }.show()
     }
 
     // Pieces of the page
