@@ -869,7 +869,7 @@ impl View {
         }
         if self.waiting > 0 && open < 1. {
             let card = d.c.words(&format!("+{} more", self.waiting), Font::Regular, 16.);
-            d.c.card(&card, &at, 0, 9, wide - 60. - card.w / 2. + dx * 0.5, span.0 + 40. - card.base + dy * 0.4, hue, 0.5 * (1. - open));
+            d.c.card(&card, &at, 0, 9, wide - 58. - card.w + dx * 0.3, span.0 + 40. - card.base + dy * 0.4, hue, 0.5 * (1. - open));
         }
         self.letter(&mut d);
         self.strip(&mut d);

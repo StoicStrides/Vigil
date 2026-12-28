@@ -952,6 +952,27 @@ impl Shell {
         8. * self.dots
     }
 
+    /// A finger has got to here.
+    fn moved_to(&mut self, x: f32, y: f32) {
+        let now = self.now();
+        let (slop, look) = (self.slop(), self.view.look.clone());
+        let d = match self.on {
+            On::Panel => {
+                let t = self.panel.hands.drag(x, y, slop, &look, now);
+                self.panel.then(t)
+            }
+            On::Edit => {
+                let t = self.edit.hands.drag(x, y, slop, &look, now);
+                self.edit.then(t, &look)
+            }
+            On::Clock => self.view.drag(x, y, slop, now).map(|l| Do::Look(Box::new(l))),
+        };
+        self.edit.hands.touched = now;
+        if let Some(d) = d {
+            self.act(d);
+        }
+    }
+
     fn event(&mut self, e: Event) {
         let now = self.now();
         let busy = matches!(e, Event::Press(..) | Event::Move(..) | Event::Lift(..) | Event::Pinch(_) | Event::Wheel(..) | Event::Key(..));
@@ -972,24 +993,7 @@ impl Shell {
                 }
                 self.edit.hands.touched = now;
             }
-            Event::Move(x, y) => {
-                let (slop, look) = (self.slop(), self.view.look.clone());
-                let d = match self.on {
-                    On::Panel => {
-                        let t = self.panel.hands.drag(x, y, slop, &look, now);
-                        self.panel.then(t)
-                    }
-                    On::Edit => {
-                        let t = self.edit.hands.drag(x, y, slop, &look, now);
-                        self.edit.then(t, &look)
-                    }
-                    On::Clock => self.view.drag(x, y, slop, now).map(|l| Do::Look(Box::new(l))),
-                };
-                self.edit.hands.touched = now;
-                if let Some(d) = d {
-                    self.act(d);
-                }
-            }
+            Event::Move(x, y) => self.moved_to(x, y),
             Event::Pinch(apart) => {
                 if self.on == On::Clock {
                     if let Some(l) = self.view.pinched(apart, now) {
@@ -998,6 +1002,8 @@ impl Shell {
                 }
             }
             Event::Lift(x, y) => {
+                // Something quick can be over before there's been any word of it moving.
+                self.moved_to(x, y);
                 let look = self.view.look.clone();
                 let d = match self.on {
                     On::Panel => {
@@ -1095,9 +1101,10 @@ impl Shell {
                 self.quit = true;
             }
         }
-        if self.view.asks.is_empty() {
-            return;
-        }
+        self.asked();
+    }
+    /// Does whatever the clock can't do by itself. It can ask while it's being drawn, too, as when it has been held.
+    fn asked(&mut self) {
         for ask in std::mem::take(&mut self.view.asks) {
             match ask {
                 Ask::Clear(m) => {
@@ -1354,6 +1361,7 @@ impl Shell {
             }
             if self.seen() && (self.pace > 0 || self.stale) {
                 self.draw();
+                self.asked();
                 continue;
             }
             // Nothing to do, so the laptop's left alone until something happens, or it's a new minute.

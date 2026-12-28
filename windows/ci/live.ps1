@@ -82,6 +82,9 @@ Run 'turned' 24 @('--demo') { Start-Sleep 8; $script:to = [Shape]::Change(); "Ch
 $t = Get-Content (Join-Path $Out 'turned.txt') -Raw
 if (-not $to) { "NOTE: this computer's screen can't change size, so this part says nothing" } elseif ($t -notmatch "size $to,") { $bad += "it didn't fit the new screen" }
 
+# Nobody's waiting from now on.
+[Windows.UI.Notifications.ToastNotificationManager]::History.Clear('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe')
+
 # Hands: a mouse and two pretend fingers.
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Threading;
@@ -100,7 +103,8 @@ public static class Hands {
   static bool Put(uint how, params int[] at) { var a = new Touch[at.Length / 2]; for (int i = 0; i < a.Length; i++) a[i] = One((uint)i, at[i * 2], at[i * 2 + 1], how); return InjectTouchInput((uint)a.Length, a); }
   public static string Ready() { return InitializeTouchInjection(4, 3) ? "ready" : "no touch here: " + Marshal.GetLastWin32Error(); }
   public static void Hold(int x, int y, int ms) { SetCursorPos(x, y); Thread.Sleep(50); mouse_event(2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(ms); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
-  public static void Drag(int x, int y, int dx, int dy) { SetCursorPos(x, y); Thread.Sleep(50); mouse_event(2, 0, 0, 0, IntPtr.Zero); for (int i = 1; i <= 20; i++) { SetCursorPos(x + dx * i / 20, y + dy * i / 20); Thread.Sleep(15); } Thread.Sleep(50); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+  static void To(int x, int y) { mouse_event(0x8001, (int)Math.Ceiling(x * 65536.0 / GetSystemMetrics(0)), (int)Math.Ceiling(y * 65536.0 / GetSystemMetrics(1)), 0, IntPtr.Zero); }
+  public static void Drag(int x, int y, int dx, int dy) { To(x, y); Thread.Sleep(50); mouse_event(2, 0, 0, 0, IntPtr.Zero); for (int i = 1; i <= 20; i++) { To(x + dx * i / 20, y + dy * i / 20); Thread.Sleep(15); } Thread.Sleep(50); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
   public static void Wheel(int by) { mouse_event(0x800, 0, 0, by, IntPtr.Zero); }
   public static bool Finger(int x, int y, int ms) { bool ok = Put(DOWN, x, y); for (int i = 0; i < ms / 20; i++) { Thread.Sleep(20); Put(MOVE, x, y); } Put(UP, x, y); return ok; }
   public static bool Pinch(int x, int y, int from, int to) { bool ok = Put(DOWN, x - from, y, x + from, y); for (int i = 1; i <= 25; i++) { int d = from + (to - from) * i / 25; Thread.Sleep(16); ok &= Put(MOVE, x - d, y, x + d, y); } Put(UP, x - to, y, x + to, y); return ok; }
