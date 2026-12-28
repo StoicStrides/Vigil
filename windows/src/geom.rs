@@ -110,3 +110,7 @@ mod tests {
         assert!((mean - 0.5).abs() < 0.01, "{mean}");
     }
 }
+
+/// Moving things go by a clock that starts again after this many seconds, or it would lose count of the small ones after a
+/// day or so. It's a whole number of turns for anything that sways at a rate with up to three decimals, so nothing jumps.
+pub const ROUND: f32 = 1000. * TAU;

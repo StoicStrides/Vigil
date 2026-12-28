@@ -7,34 +7,49 @@ fn main() {
     let here = env::var("CARGO_MANIFEST_DIR").unwrap();
     let here = Path::new(&here);
     let phone = here.join("../app/src/main");
-    let mut all: Vec<(String, String)> = vec![];
-    let mut add = |dir: std::path::PathBuf, name: &str, keep: &dyn Fn(&str) -> bool| {
+    // Name, where it is, and whether it's one of ours.
+    let mut all: Vec<(String, String, bool)> = vec![];
+    let mut add = |dir: std::path::PathBuf, name: &str, ours: bool| {
         println!("cargo:rerun-if-changed={}", dir.display());
         for f in fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
             let path = f.unwrap().path();
             let file = path.file_name().unwrap().to_str().unwrap().to_string();
-            if let Some(stem) = file.strip_suffix(".webp").filter(|s| keep(s)) {
-                all.push((format!("{name}/{stem}"), path.canonicalize().unwrap().to_str().unwrap().to_string()));
+            let Some(stem) = file.strip_suffix(".webp") else { continue };
+            let name = format!("{name}/{stem}");
+            if !all.iter().any(|a| a.0 == name) {
+                all.push((name, path.canonicalize().unwrap().to_str().unwrap().to_string(), ours));
             }
         }
     };
-    let trees = |s: &str| ["back_", "mid_", "front_"].iter().any(|r| s.starts_with(r));
-    add(phone.join("assets/art"), "art", &|_| true);
-    add(phone.join("assets/clock"), "clock", &|_| true);
-    add(phone.join("assets/scene"), "scene", &|s| !s.starts_with("card_"));
-    add(phone.join("assets/forest"), "forest", &|s| !trees(s));
-    add(here.join("assets/forest"), "forest", &trees);
+    // Whatever has been painted again for this screen comes first, and the phone's fill in the rest.
+    for name in ["art", "clock", "forest", "moth", "pond", "scene", "storm"] {
+        for (dir, ours) in [(here.join("assets").join(name), true), (phone.join("assets").join(name), false)] {
+            if dir.exists() {
+                add(dir, name, ours);
+            }
+        }
+    }
     all.sort();
     let mut out = fs::File::create(Path::new(&env::var("OUT_DIR").unwrap()).join("files.rs")).unwrap();
-    writeln!(out, "pub static FILES: [(&str, &[u8]); {}] = [", all.len()).unwrap();
-    for (name, path) in &all {
-        writeln!(out, "    ({name:?}, include_bytes!({path:?})),").unwrap();
+    writeln!(out, "pub static FILES: [(&str, &[u8], bool); {}] = [", all.len()).unwrap();
+    for (name, path, ours) in &all {
+        writeln!(out, "    ({name:?}, include_bytes!({path:?}), {ours}),").unwrap();
     }
     writeln!(out, "];").unwrap();
-    for (name, path) in [("PARTS", "assets/art/parts.txt"), ("DIGITS", "assets/clock/digits.txt"), ("FACES", "assets/forest/faces.txt")] {
-        writeln!(out, "pub static {name}: &str = include_str!({:?});", phone.join(path).canonicalize().unwrap()).unwrap();
-        println!("cargo:rerun-if-changed={}", phone.join(path).display());
+    // Where each part goes, which is a little different for those that were painted again.
+    for (name, path, words) in [("PARTS", "assets/art/parts.txt", 1), ("DIGITS", "assets/clock/digits.txt", 2), ("FACES", "assets/forest/faces.txt", 1)] {
+        let read = |p: std::path::PathBuf| {
+            println!("cargo:rerun-if-changed={}", p.display());
+            fs::read_to_string(p).unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).map(String::from).collect::<Vec<_>>()
+        };
+        let key = |l: &String| l.split_whitespace().take(words).map(String::from).collect::<Vec<_>>();
+        let mut lines = read(here.join(path));
+        let ours: Vec<_> = lines.iter().map(key).collect();
+        lines.extend(read(phone.join(path)).into_iter().filter(|l| !ours.contains(&key(l))));
+        writeln!(out, "pub static {name}: &str = {:?};", lines.join("\n")).unwrap();
     }
+    let path = phone.join("res/font/cormorant_300.ttf").canonicalize().unwrap();
+    writeln!(out, "pub static CORMORANT: &[u8] = include_bytes!({path:?});").unwrap();
     for w in [200, 300, 400, 500] {
         let path = phone.join(format!("res/font/saira_{w}.ttf")).canonicalize().unwrap();
         writeln!(out, "pub static SAIRA_{w}: &[u8] = include_bytes!({path:?});").unwrap();

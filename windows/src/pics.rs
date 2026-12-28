@@ -15,11 +15,37 @@ pub fn name(p: Pic) -> &'static str {
     FILES[p.0 as usize].0
 }
 
+/// Whether it was painted again for this screen, rather than being the phone's.
+pub fn ours(p: Pic) -> bool {
+    FILES[p.0 as usize].2
+}
+
+/// What each dot of a picture is made of.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Dots {
+    /// Red, green, blue and cover, already multiplied together.
+    Four,
+    /// Red and green, with as much cover as the brighter of them, for pictures that are only light.
+    Two,
+    /// Only how bright it is.
+    One,
+}
+impl Dots {
+    pub fn size(self) -> usize {
+        match self {
+            Dots::Four => 4,
+            Dots::Two => 2,
+            Dots::One => 1,
+        }
+    }
+}
+
 /// A picture that's ready for the graphics card, with smaller copies of itself for when it's drawn small.
 pub struct Image {
     pub wide: u32,
     pub high: u32,
-    /// Red, green, blue and cover, already multiplied together. The largest comes first.
+    pub dots: Dots,
+    /// The largest comes first.
     pub sizes: Vec<Vec<u8>>,
 }
 
@@ -49,37 +75,42 @@ fn trees(row: &str) -> Result<Image, String> {
         let step = if a { 4 } else { 3 };
         out.chunks_exact_mut(4).zip(grey.chunks_exact(step)).for_each(|(o, g)| o[n + 1] = g[0]);
     }
-    Ok(finish(w, h, out))
+    Ok(finish(w, h, out, Dots::Four))
 }
 
-fn finish(w: u32, h: u32, mut px: Vec<u8>) -> Image {
+fn finish(w: u32, h: u32, mut px: Vec<u8>, dots: Dots) -> Image {
     for p in px.chunks_exact_mut(4) {
         let a = p[3] as u32;
         if a < 255 {
             p[..3].iter_mut().for_each(|v| *v = ((*v as u32 * a + 127) / 255) as u8);
         }
     }
+    // Clouds and glowing gas are kept in fewer colours, which leaves room for them to be big.
+    let n = dots.size();
+    if n < 4 {
+        px = px.chunks_exact(4).flat_map(|p| p[..n].iter().copied()).collect();
+    }
     let mut sizes = vec![px];
     let (mut sw, mut sh) = (w as usize, h as usize);
     while sw > 1 || sh > 1 {
         let from = &sizes[sizes.len() - 1];
         let (nw, nh) = ((sw / 2).max(1), (sh / 2).max(1));
-        let mut to = vec![0u8; nw * nh * 4];
+        let mut to = vec![0u8; nw * nh * n];
         for y in 0..nh {
-            let (y0, y1) = ((y * 2).min(sh - 1) * sw * 4, (y * 2 + 1).min(sh - 1) * sw * 4);
-            let row = &mut to[y * nw * 4..(y + 1) * nw * 4];
+            let (y0, y1) = ((y * 2).min(sh - 1) * sw * n, (y * 2 + 1).min(sh - 1) * sw * n);
+            let row = &mut to[y * nw * n..(y + 1) * nw * n];
             for x in 0..nw {
-                let (x0, x1) = ((x * 2).min(sw - 1) * 4, (x * 2 + 1).min(sw - 1) * 4);
-                for c in 0..4 {
+                let (x0, x1) = ((x * 2).min(sw - 1) * n, (x * 2 + 1).min(sw - 1) * n);
+                for c in 0..n {
                     let sum = from[y0 + x0 + c] as u32 + from[y0 + x1 + c] as u32 + from[y1 + x0 + c] as u32 + from[y1 + x1 + c] as u32;
-                    row[x * 4 + c] = ((sum + 2) / 4) as u8;
+                    row[x * n + c] = ((sum + 2) / 4) as u8;
                 }
             }
         }
         sizes.push(to);
         (sw, sh) = (nw, nh);
     }
-    Image { wide: w, high: h, sizes }
+    Image { wide: w, high: h, dots, sizes }
 }
 
 pub fn load(p: Pic) -> Result<Image, String> {
@@ -89,7 +120,14 @@ pub fn load(p: Pic) -> Result<Image, String> {
     }
     let (w, h, px, alpha) = unpack(name).map_err(|e| format!("{name}: {e}"))?;
     let px = if alpha { px } else { px.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect() };
-    Ok(finish(w, h, px))
+    let dots = if name.starts_with("storm/") {
+        Dots::One
+    } else if name.starts_with("scene/hole") || name == "scene/orbit_air" {
+        Dots::Two
+    } else {
+        Dots::Four
+    };
+    Ok(finish(w, h, px, dots))
 }
 
 #[cfg(test)]
@@ -101,8 +139,8 @@ mod tests {
         let mut n = 0;
         for f in FILES.iter().filter(|f| !["left", "right", "cover"].iter().any(|e| f.0.starts_with("forest/") && f.0.ends_with(e))) {
             let i = load(pic(f.0)).unwrap();
-            assert_eq!(i.sizes[0].len(), (i.wide * i.high * 4) as usize, "{}", f.0);
-            assert_eq!(4, i.sizes.last().unwrap().len());
+            assert_eq!(i.sizes[0].len(), i.wide as usize * i.high as usize * i.dots.size(), "{}", f.0);
+            assert_eq!(i.dots.size(), i.sizes.last().unwrap().len());
             n += 1;
         }
         assert!(n > 150, "only {n}");

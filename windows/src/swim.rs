@@ -12,6 +12,28 @@ pub enum Habitat {
     Sea,
     Space,
     Wood,
+    Moth,
+    Pond,
+    Storm,
+}
+
+impl Habitat {
+    pub const ALL: [Habitat; 6] = [Habitat::Sea, Habitat::Space, Habitat::Wood, Habitat::Moth, Habitat::Pond, Habitat::Storm];
+    /// What several of them are called, and one.
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Habitat::Sea => ("Creatures", "creature"),
+            Habitat::Space => ("Objects", "object"),
+            Habitat::Wood => ("Animals", "animal"),
+            Habitat::Moth => ("Moths", "moth"),
+            Habitat::Pond => ("Koi", "koi"),
+            Habitat::Storm => ("Giants", "giant"),
+        }
+    }
+    /// These don't cross from one side to the other. They live here.
+    pub fn wild(self) -> bool {
+        matches!(self, Habitat::Moth | Habitat::Pond | Habitat::Storm)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -21,6 +43,12 @@ pub enum World {
     Orbit,
     Hole,
     Forest,
+    Moths,
+    Great,
+    Koi,
+    Marks,
+    Clouds,
+    Gale,
 }
 
 /// [paths] are how high up things cross, with the best first. The last two are further away, and the very last passes
@@ -36,13 +64,31 @@ pub struct Scene {
 }
 
 impl World {
-    pub const ALL: [World; 5] = [World::Ocean, World::Deep, World::Orbit, World::Hole, World::Forest];
+    pub const ALL: [World; 11] = [
+        World::Ocean,
+        World::Deep,
+        World::Orbit,
+        World::Hole,
+        World::Forest,
+        World::Moths,
+        World::Great,
+        World::Koi,
+        World::Marks,
+        World::Clouds,
+        World::Gale,
+    ];
     pub fn scene(self) -> &'static Scene {
         match self {
             World::Ocean => &Scene { id: "ocean", label: "Ocean", habitat: Habitat::Sea, colours: &[0x9A63FF, 0x3F86FF, 0x2FDFE4], paths: &[452., 372., 96., 532., 236.], clock: (250., 188.) },
             World::Deep => &Scene { id: "deep", label: "Deep space", habitat: Habitat::Space, colours: &[0xFF9A5C, 0xC66BFF, 0x6F92FF], paths: &[456., 376., 92., 534., 236.], clock: (250., 188.) },
             World::Orbit => &Scene { id: "orbit", label: "Planetrise", habitat: Habitat::Space, colours: &[0xFFAE5C, 0x4FA8FF], paths: &[372., 84., 300., 204.], clock: (216., 188.) },
             World::Hole => &Scene { id: "hole", label: "Event horizon", habitat: Habitat::Space, colours: &[0xB185FF, 0xFF6F4A, 0xFFA94F], paths: &[528., 88., 312.], clock: (250., 94.) },
+            World::Moths => &Scene { id: "moths", label: "Moths", habitat: Habitat::Moth, colours: &[0xFF9A4A, 0xFFE9C8, 0xFFD69E], paths: &[312.], clock: (308., 188.) },
+            World::Great => &Scene { id: "great", label: "The great moth", habitat: Habitat::Moth, colours: &[0xB98A6A, 0xE8B7A0, 0xECE0D6], paths: &[312.], clock: (331., 152.) },
+            World::Koi => &Scene { id: "koi", label: "Koi pond", habitat: Habitat::Pond, colours: &[0xFF8E70, 0x7FD8C8, 0xBAD8E8], paths: &[312.], clock: (312., 188.) },
+            World::Marks => &Scene { id: "marks", label: "Black pond", habitat: Habitat::Pond, colours: &[0xFF6A4A, 0xFFD070, 0xE8ECF0], paths: &[312.], clock: (312., 170.) },
+            World::Clouds => &Scene { id: "clouds", label: "Storm", habitat: Habitat::Storm, colours: &[0x8E7BFF, 0x7FE0FF, 0xC4CEFF], paths: &[330.], clock: (290., 188.) },
+            World::Gale => &Scene { id: "gale", label: "Storm at sea", habitat: Habitat::Storm, colours: &[0x6FB6D8, 0xA58CFF, 0xC4CEFF], paths: &[330.], clock: (232., 176.) },
             World::Forest => &Scene { id: "forest", label: "Forest", habitat: Habitat::Wood, colours: &[0xFFB054, 0x8FD66A, 0xBFD3E6], paths: &[465.], clock: (262., 188.) },
         }
     }
@@ -55,6 +101,21 @@ impl World {
     /// The black hole has the time inside it, so there it's small and never moves over for anyone.
     pub fn hole(self) -> bool {
         self == World::Hole
+    }
+    /// The ones where the time moves up out of the way when somebody arrives.
+    pub fn lifts(self) -> bool {
+        matches!(self, World::Ocean | World::Deep)
+    }
+    /// How many can be there at once. The great moth only has so many eyes.
+    pub fn room(self) -> usize {
+        if self == World::Great {
+            4
+        } else {
+            8
+        }
+    }
+    pub fn wild(self) -> bool {
+        self.scene().habitat.wild()
     }
 }
 
@@ -78,6 +139,24 @@ pub enum Kind {
     Lynx,
     Stag,
     Other,
+    Death,
+    Luna,
+    Tiger,
+    Emperor,
+    Hawk,
+    Atlas,
+    Kohaku,
+    Tancho,
+    Ogon,
+    Showa,
+    Asagi,
+    Sanke,
+    Leviathan,
+    Wraith,
+    Wyrm,
+    Crown,
+    Strider,
+    Antler,
 }
 
 /// [back], [front], [up] and [down] are how far each drawing reaches from its middle, facing right. [turns] is whether it
@@ -106,10 +185,13 @@ macro_rules! about {
 
 impl Kind {
     #[rustfmt::skip]
-    pub const ALL: [Kind; 18] = [
+    pub const ALL: [Kind; 36] = [
         Kind::Jelly, Kind::Whale, Kind::Angler, Kind::Turtle, Kind::Manta, Kind::Squid,
         Kind::Astronaut, Kind::Station, Kind::Ringed, Kind::Probe, Kind::Comet, Kind::Galaxy,
         Kind::Fox, Kind::Owl, Kind::Wolf, Kind::Lynx, Kind::Stag, Kind::Other,
+        Kind::Death, Kind::Luna, Kind::Tiger, Kind::Emperor, Kind::Hawk, Kind::Atlas,
+        Kind::Kohaku, Kind::Tancho, Kind::Ogon, Kind::Showa, Kind::Asagi, Kind::Sanke,
+        Kind::Leviathan, Kind::Wraith, Kind::Wyrm, Kind::Crown, Kind::Strider, Kind::Antler,
     ];
 
     #[rustfmt::skip]
@@ -135,6 +217,27 @@ impl Kind {
             Kind::Lynx => about!("lynx", "Lynx", Wood, 46., 46., 28., 26., 0.74, 20., 0xB8F07A, false, 471.),
             Kind::Stag => about!("stag", "Stag", Wood, 52., 52., 34., 20., 0.53, 20., 0x86F0DC, false, 433.),
             Kind::Other => about!("other", "Something else", Wood, 38., 38., 18., 18., 0.46, 19., 0xD8ECFA, false, 427.),
+
+            Kind::Death => about!("death", "Death's-head hawkmoth", Moth, 62., 62., 56., 62., 0.98, 86., 0xF0B85C, false, 0.),
+            Kind::Luna => about!("luna", "Luna moth", Moth, 62., 62., 56., 66., 0.92, 86., 0xB2F0BE, false, 0.),
+            Kind::Tiger => about!("tiger", "Garden tiger", Moth, 62., 62., 56., 62., 0.85, 80., 0xFF8A54, false, 0.),
+            Kind::Emperor => about!("emperor", "Emperor moth", Moth, 62., 62., 56., 62., 0.92, 82., 0xE2CEC8, false, 0.),
+            Kind::Hawk => about!("hawk", "Elephant hawk-moth", Moth, 58., 58., 52., 58., 0.83, 76., 0xFF96B8, false, 0.),
+            Kind::Atlas => about!("atlas", "Atlas moth", Moth, 66., 66., 60., 64., 1.05, 88., 0xFFA068, false, 0.),
+
+            Kind::Kohaku => about!("kohaku", "Kohaku", Pond, 76., 76., 60., 60., 1.0, 46., 0xFF8E70, false, 0.),
+            Kind::Tancho => about!("tancho", "Tancho", Pond, 76., 76., 60., 60., 0.96, 46., 0xFF765C, false, 0.),
+            Kind::Ogon => about!("ogon", "Ogon", Pond, 76., 76., 60., 60., 1.08, 46., 0xFFD070, false, 0.),
+            Kind::Showa => about!("showa", "Showa", Pond, 76., 76., 60., 60., 1.02, 46., 0xFFA488, false, 0.),
+            Kind::Asagi => about!("asagi", "Asagi", Pond, 76., 76., 60., 60., 0.92, 46., 0x96C4E8, false, 0.),
+            Kind::Sanke => about!("sanke", "Sanke", Pond, 76., 76., 60., 60., 0.98, 46., 0xF0D6CC, false, 0.),
+
+            Kind::Leviathan => about!("leviathan", "Leviathan", Storm, 88., 88., 162., 162., 1.0, 200., 0xA8BEFF, false, 0.),
+            Kind::Wraith => about!("wraith", "Wraith", Storm, 88., 88., 162., 162., 1.0, 200., 0x7EE2E8, false, 0.),
+            Kind::Wyrm => about!("wyrm", "Wyrm", Storm, 88., 88., 162., 162., 1.0, 200., 0xCEA0FF, false, 0.),
+            Kind::Crown => about!("crown", "The crown", Storm, 88., 88., 162., 162., 1.0, 200., 0xFFAABE, false, 0.),
+            Kind::Strider => about!("strider", "Strider", Storm, 88., 88., 162., 162., 1.0, 200., 0xFFCE96, false, 0.),
+            Kind::Antler => about!("antler", "The antlered", Storm, 88., 88., 162., 162., 1.0, 200., 0xA6F0B4, false, 0.),
         }
     }
     pub fn of(id: &str) -> Option<Kind> {
@@ -142,6 +245,9 @@ impl Kind {
     }
     pub fn wood(self) -> bool {
         self.about().habitat == Habitat::Wood
+    }
+    pub fn wild(self) -> bool {
+        self.about().habitat.wild()
     }
     /// Further back in the trees than the rest.
     pub fn behind(self) -> bool {
@@ -236,14 +342,23 @@ pub mod trees {
     }
 }
 
+/// Where a moth can hold on, as parts of how wide the time is: spread around the edges of the numbers, so that they can
+/// still be read.
+const PERCHES: [(f32, f32); 8] = [(-0.50, -0.13), (0.17, 0.19), (0.47, -0.16), (-0.17, 0.17), (-0.16, -0.20), (0.51, 0.14), (0.17, -0.19), (-0.49, 0.19)];
+/// The paths past the black hole when its gravity bends light. They're nearer the middle, because that's not where anything's seen.
+const PAST: [f32; 3] = [384., 216., 310.];
+
 /// What the others need to know about one of them, to keep out of its way.
 #[derive(Clone, Copy)]
 pub struct Seen {
     pub id: u64,
     pub kind: Kind,
     pub x: f32,
+    pub y: f32,
     pub path: f32,
     pub dir: i32,
+    pub slot: usize,
+    pub flying: bool,
 }
 
 /// One of them, on its way across. Each moves in its own manner until it's completely off the screen, then comes back
@@ -292,23 +407,52 @@ pub struct Swimmer {
     dash: f32,
     last: Option<usize>,
     watchful: bool,
+    /// Where it was before this, so that it doesn't go back and forth between two places.
+    lately: f32,
+
+    /// Whether gravity bends its light. It has to pass closer to the middle then.
+    pub bent: bool,
+    /// The side that it always comes from: -1 for the left, 1 for the right, or 0 for whichever suits.
+    pub from: i32,
+
+    // Only for the moths, the koi and the giants: which way it's pointing, how tightly it's turning, where it is in each beat
+    // of its tail, how wide a moth's wings look from above, and whether it's in the air.
+    pub heading: f32,
+    pub curve: f32,
+    pub sway: f32,
+    pub open: f32,
+    pub flying: bool,
+    /// Its place, for those that keep one: an eye on the great moth's wings, or a part of the sky.
+    pub slot: usize,
+    /// The middle of the time and how wide it is, which is what draws the moths.
+    pub home: (f32, f32, f32),
+    beat: f32,
+    rest: f32,
+    loops: i32,
+    aim: (f32, f32),
+    v: (f32, f32),
+    fright: f32,
+    flee: f32,
+    rush: f32,
 }
 
 impl Swimmer {
     pub fn new(id: u64, kind: Kind, world: World, wide: f32, spare: f32, seed: u64) -> Swimmer {
         let mut luck = Luck::new(seed);
         let (t, phase, blink_in) = (luck.next() * 30., luck.next() * TAU, 1. + luck.next() * 4.);
+        let (sway, beat, rest) = (luck.next() * 9., luck.next() * 9., 6. + luck.next() * 14.);
         #[rustfmt::skip]
         let s = Swimmer {
             id, kind, world, wide, spare, luck, x: 0., y: 0., dir: 1, pitch: 0., t, near: 1., laps: 0, size: kind.about().size, path: 0., hurry: 0., phase,
             trees: 0., shut: 0., look_x: 0., look_y: 0., wide_eyed: 0.4, pace: 0., staring: 0., left: 0., blink_in, blink: -1., to_x: 0., to_y: 0., look_in: 0.,
-            lean: 0., to_lean: 0., hiding: 0., caught: 0., dash: 0., last: None, watchful: false,
+            lean: 0., to_lean: 0., hiding: 0., caught: 0., dash: 0., last: None, watchful: false, lately: -999., bent: false, from: 0,
+            heading: 0., curve: 0., sway, open: 1., flying: false, slot: 0, home: (wide / 2., 308., 442.), beat, rest, loops: 0, aim: (0., 0.), v: (0., 0.), fright: 0., flee: 0., rush: 1.,
         };
         s
     }
 
     pub fn seen(&self) -> Seen {
-        Seen { id: self.id, kind: self.kind, x: self.x, path: self.path, dir: self.dir }
+        Seen { id: self.id, kind: self.kind, x: self.x, y: self.y, path: self.path, dir: self.dir, slot: self.slot, flying: self.flying }
     }
 
     /// The trees have moved. Whoever's among them goes along.
@@ -321,6 +465,10 @@ impl Swimmer {
 
     /// Comes in from the edge, quickly at first so that you notice.
     pub fn arrive(&mut self, others: &[Seen]) {
+        if self.kind.wild() {
+            self.settle(others, None);
+            return;
+        }
         self.choose(others);
         self.start(others);
         self.hurry = 1.;
@@ -332,6 +480,10 @@ impl Swimmer {
 
     /// Already on its way across, for when the clock has only just opened.
     pub fn scatter(&mut self, others: &[Seen], share: f32) {
+        if self.kind.wild() {
+            self.settle(others, Some(share));
+            return;
+        }
         self.choose(others);
         if self.kind == Kind::Jelly {
             self.x = self.path;
@@ -352,7 +504,7 @@ impl Swimmer {
         if self.kind == Kind::Jelly {
             let ways = [0.1, 0.9, 0.24, 0.76].map(|k| k * self.wide);
             let mut best = f32::MAX;
-            for (i, w) in ways.into_iter().enumerate() {
+            for (i, w) in ways.into_iter().enumerate().filter(|(_, w)| self.from == 0 || (*w < self.wide / 2.) == (self.from < 0)) {
                 let busy = others.iter().filter(|o| o.id != self.id && o.kind == self.kind && (o.path - w).abs() < 60.).count();
                 let cost = busy as f32 * 10. + i as f32 + self.luck.next() * 1.8;
                 if cost < best {
@@ -366,7 +518,11 @@ impl Swimmer {
             return;
         }
         let one = [a.eyes];
-        let ways: &[f32] = if self.kind.wood() { &one } else { self.world.scene().paths };
+        let ways: &[f32] = if self.kind.wood() { &one } else if self.bent {
+            &PAST
+        } else {
+            self.world.scene().paths
+        };
         let (mut best, mut i) = (f32::MAX, 0);
         for (n, w) in ways.iter().enumerate() {
             let busy = others.iter().filter(|o| o.id != self.id && o.kind != Kind::Jelly && (o.path - w).abs() < 30.).count();
@@ -385,7 +541,9 @@ impl Swimmer {
             _ => 1.,
         };
         self.size = a.size * self.near;
-        if self.laps == 0 {
+        if self.from != 0 {
+            self.dir = -self.from;
+        } else if self.laps == 0 {
             let right = others.iter().filter(|o| o.dir > 0).count();
             let left = others.len() - right;
             self.dir = if right > left || others.is_empty() && self.luck.next() < 0.5 { -1 } else { 1 };
@@ -414,7 +572,8 @@ impl Swimmer {
 
     /// Picks a gap where there's nobody else, near [share] of the way across if that matters.
     fn perch(&mut self, others: &[Seen], share: Option<f32>) {
-        let was = self.x;
+        let (was, lately) = (self.x, self.lately);
+        self.lately = was;
         let behind = self.kind.behind();
         let mut best = f32::MAX;
         for at in trees::gaps(self.wide, behind, self.trees) {
@@ -423,7 +582,7 @@ impl Swimmer {
             }
             let near = others.iter().filter(|o| o.id != self.id && (o.x - at).abs() <= 62.);
             let busy: f32 = near.map(|o| if o.kind.behind() == behind { 5000. } else { 1000. }).sum();
-            let cost = busy + share.map_or_else(|| self.luck.next() * 400., |s| (at - s * self.wide).abs());
+            let cost = busy + share.map_or_else(|| self.luck.next() * 400. + if (at - lately).abs() < 60. { 700. } else { 0. }, |s| (at - s * self.wide).abs());
             if cost < best {
                 best = cost;
                 self.x = at;
@@ -440,6 +599,7 @@ impl Swimmer {
         match self.kind {
             Kind::Jelly => self.y < -self.spare - a.down * self.size - 4.,
             Kind::Owl | Kind::Other => false,
+            _ if self.kind.wild() => false,
             _ if self.dir > 0 => self.x > self.wide + a.back * self.size + 4.,
             _ => self.x < -a.back * self.size - 4.,
         }
@@ -447,6 +607,11 @@ impl Swimmer {
 
     pub fn step(&mut self, dt: f32, speed: f32, others: &[Seen]) {
         self.t += dt * lerp(1., speed, 0.5);
+        self.t %= ROUND;
+        if self.kind.wild() {
+            self.roam(dt, speed, others);
+            return;
+        }
         let a = self.kind.about();
         let inside = match self.kind {
             Kind::Jelly => self.y < TALL + self.spare - a.down * self.size * 0.55,
@@ -482,9 +647,181 @@ impl Swimmer {
     /// Keeps breathing and blinking, but stays where it is.
     pub fn idle(&mut self, dt: f32) {
         self.t += dt * 0.8;
+        self.t %= ROUND;
+        self.sway += dt * 1.6;
+        if self.kind.about().habitat == Habitat::Moth {
+            if self.flying {
+                self.flap(dt, 40.);
+            } else {
+                self.breathe(dt);
+            }
+        }
         if self.kind.wood() {
             self.eyes(dt);
             self.caught = 1.;
+        }
+    }
+
+    /// On the hour, an owl turns its head as far as it will go.
+    pub fn nod(&mut self) {
+        if self.kind == Kind::Owl {
+            self.to_lean = if self.lean > 0. { -46. } else { 46. };
+            self.look_in = 4.;
+            self.blink_in = 0.1;
+        }
+    }
+
+    // The moths, the koi and the giants
+
+    /// Finds it a place. It's already there if [share] says how far across, and on its way in if not.
+    fn settle(&mut self, others: &[Seen], share: Option<f32>) {
+        self.laps = 0;
+        self.size = self.kind.about().size;
+        self.near = 1.;
+        self.pitch = 0.;
+        self.slot = (0..).find(|n| !others.iter().any(|o| o.id != self.id && o.slot == *n)).unwrap_or(0);
+        let even = self.slot % 2 == 0;
+        match (self.kind.about().habitat, share) {
+            (Habitat::Moth, _) if self.world == World::Great => (self.x, self.y) = (self.wide / 2., TALL / 2.),
+            (Habitat::Moth, Some(_)) => {
+                (self.x, self.y) = self.perched();
+                self.heading = self.luck.next() * 2.4 - 1.2;
+                self.flying = false;
+            }
+            (Habitat::Moth, None) => {
+                let left = if self.from == 0 { even } else { self.from < 0 };
+                self.x = if left { -70. } else { self.wide + 70. };
+                self.y = 100. + self.luck.next() * 420.;
+                self.heading = if left { 1.6 } else { -1.6 };
+                self.flying = true;
+                self.loops = 2;
+                self.wander();
+            }
+            (Habitat::Pond, Some(share)) => {
+                self.x = lerp(self.wide * 0.16, self.wide * 0.84, share);
+                self.y = if even { 165. } else { 465. };
+                self.heading = if even { 0.3 } else { 3.3 } + self.luck.next() * 0.5;
+            }
+            (Habitat::Pond, None) => {
+                let left = if self.from == 0 { self.luck.next() < 0.5 } else { self.from < 0 };
+                self.x = if left { -145. } else { self.wide + 145. };
+                self.y = 130. + self.luck.next() * 365.;
+                self.heading = if left { 0. } else { PI };
+            }
+            _ => (self.x, self.y) = (self.wide / 2., 330.),
+        }
+    }
+    fn perched(&self) -> (f32, f32) {
+        let p = PERCHES[self.slot % PERCHES.len()];
+        (self.home.0 + p.0 * self.home.2, self.home.1 + p.1 * self.home.2)
+    }
+    /// Picks somewhere out in the dark to fly to.
+    fn wander(&mut self) {
+        let a = self.luck.next() * TAU;
+        let r = self.wide * (0.29 + self.luck.next() * 0.14);
+        self.aim = (self.home.0 + a.cos() * r, TALL / 2. + a.sin() * 215.);
+    }
+    fn flap(&mut self, dt: f32, pace: f32) {
+        self.beat += dt * pace;
+        self.open += (0.30 + 0.70 * self.beat.cos().abs() - self.open) * (dt * 60.).min(1.);
+    }
+    fn breathe(&mut self, dt: f32) {
+        self.beat += dt;
+        self.open += (0.82 + 0.13 * (self.beat * 0.9 + self.phase).sin() - self.open) * (dt * 3.).min(1.);
+    }
+
+    /// Something at [px], [py] startled it.
+    pub fn startle(&mut self, px: f32, py: f32) {
+        self.fright = 1.2 + self.luck.next();
+        self.flee = (self.y - py).atan2(self.x - px);
+        if self.kind.about().habitat == Habitat::Pond {
+            self.rush = 3.4;
+        }
+        self.rest = self.luck.next() * 0.5;
+    }
+
+    fn roam(&mut self, dt: f32, speed: f32, others: &[Seen]) {
+        self.fright = (self.fright - dt).max(0.);
+        match self.kind.about().habitat {
+            Habitat::Pond => self.swim(dt, speed, others),
+            Habitat::Moth if self.world != World::Great => self.fly(dt, speed, others),
+            _ => {}
+        }
+    }
+
+    fn swim(&mut self, dt: f32, speed: f32, others: &[Seen]) {
+        self.rush += (1. - self.rush) * (dt * 0.8).min(1.);
+        let mut want = 0.30 * (self.t * 0.23 + self.phase).sin() + 0.20 * (self.t * 0.41 + self.phase * 2.).sin();
+        let (sin, cos) = self.heading.sin_cos();
+        for o in others.iter().filter(|o| o.id != self.id) {
+            let (ex, ey) = (self.x - o.x, (self.y - o.y) * 1.25);
+            let f = ex.hypot(ey) + 1.;
+            if f < 200. {
+                want += (cos * ey - sin * ex + 1e-6).signum() * 0.7 * (1. - f / 200.);
+            }
+        }
+        let toward = |v: f32, lo: f32, hi: f32| ((v < lo) as i32 - (v > hi) as i32) as f32;
+        let (across, up) = (toward(self.x, 108., self.wide - 108.), toward(self.y, 100., TALL - 100.));
+        let aim = if self.fright > 0. {
+            Some(self.flee)
+        } else if across != 0. || up != 0. {
+            let (y, x) = (if up != 0. { up } else { sin * 0.4 }, if across != 0. { across } else { cos * 0.8 });
+            Some(y.atan2(x))
+        } else {
+            None
+        };
+        if let Some(aim) = aim {
+            let d = (aim - self.heading).sin().atan2((aim - self.heading).cos());
+            want = (d * 1.6).clamp(-1., 1.) * if self.fright > 0. { 1.6 } else { 0.55 };
+        }
+        self.curve += (want - self.curve) * (dt * 1.6).min(1.);
+        self.heading += self.curve * dt * (0.4 + 0.6 * speed);
+        let v = 26. * self.rush * speed;
+        self.x += self.heading.cos() * v * dt;
+        self.y += self.heading.sin() * v * dt;
+        self.sway += dt * (2.1 * lerp(1., speed, 0.6) + 2.4 * (self.rush - 1.));
+    }
+
+    fn fly(&mut self, dt: f32, speed: f32, others: &[Seen]) {
+        let home = self.perched();
+        self.rest -= dt;
+        if !self.flying && self.rest <= 0. {
+            self.flying = true;
+            self.loops = if self.fright > 0. { 4 } else { 2 + (self.luck.next() * 3.) as i32 };
+            self.wander();
+            let free: Vec<usize> = (0..PERCHES.len()).filter(|n| !others.iter().any(|o| o.id != self.id && o.slot == *n)).collect();
+            if !free.is_empty() {
+                self.slot = free[(self.luck.next() * free.len() as f32) as usize % free.len()];
+            }
+        }
+        if !self.flying {
+            self.x += (home.0 - self.x) * (dt * 2.).min(1.);
+            self.y += (home.1 - self.y) * (dt * 2.).min(1.);
+            self.breathe(dt);
+            return;
+        }
+        if self.loops <= 0 {
+            self.aim = home;
+        } else if (self.aim.0 - self.x).hypot(self.aim.1 - self.y) < 50. {
+            self.loops -= 1;
+            self.wander();
+        }
+        let (ex, ey) = (self.aim.0 - self.x, self.aim.1 - self.y);
+        let d = ex.hypot(ey) + 0.001;
+        let top = if self.fright > 0. { 240. } else { 120. * lerp(1., speed, 0.5) };
+        let v = f32::min(top, 26. + d * 1.6);
+        let loose = if self.loops > 0 { 1. } else { (d / 60.).min(1.) };
+        let k = (dt * 3.4).min(1.);
+        self.v.0 += (ex / d * v + (self.t * 6.1 + self.phase).sin() * 66. * loose - self.v.0) * k;
+        self.v.1 += (ey / d * v + (self.t * 7.3 + self.phase).cos() * 62. * loose - self.v.1) * k;
+        self.x += self.v.0 * dt;
+        self.y += self.v.1 * dt;
+        let a = self.v.1.atan2(self.v.0) + PI / 2. - self.heading;
+        self.heading += a.sin().atan2(a.cos()) * (dt * 3.2).min(1.);
+        self.flap(dt, 46.);
+        if self.loops <= 0 && d < 5. {
+            self.flying = false;
+            self.rest = 16. + self.luck.next() * 24.;
         }
     }
 
@@ -713,6 +1050,7 @@ impl Swimmer {
                 self.pitch = 4. * sin(55.);
                 return;
             }
+            _ => return,
         }
         self.x += self.dir as f32 * forward * dt;
     }
@@ -733,7 +1071,7 @@ mod tests {
 
     #[test]
     fn everyone_leaves_one_side_and_comes_back_on_the_other() {
-        for kind in Kind::ALL.into_iter().filter(|k| !k.still()) {
+        for kind in Kind::ALL.into_iter().filter(|k| !k.still() && !k.wild()) {
             let mut one = new(kind, world(kind), 4);
             one.arrive(&[]);
             let (mut before, first) = ((one.x, one.y), one.dir);
@@ -766,7 +1104,7 @@ mod tests {
 
     #[test]
     fn a_new_one_is_on_screen_within_seconds() {
-        for world in World::ALL {
+        for world in World::ALL.into_iter().filter(|w| !w.wild()) {
             for kind in world.kinds() {
                 for seed in 1..=20 {
                     let mut one = new(kind, world, seed);
@@ -913,6 +1251,118 @@ mod tests {
         }
         assert_eq!(48., trees::room(1000.));
         assert_eq!(0., trees::room(1200.));
+    }
+
+    fn all(w: World, n: usize, seed: u64) -> Vec<Swimmer> {
+        let mut l: Vec<Swimmer> = vec![];
+        for (i, k) in w.kinds().into_iter().take(n).enumerate() {
+            let mut s = Swimmer::new(i as u64 + 1, k, w, WIDE, 0., seed * 31 + i as u64);
+            let others: Vec<Seen> = l.iter().map(Swimmer::seen).collect();
+            s.arrive(&others);
+            l.push(s);
+        }
+        l
+    }
+    fn step(l: &mut [Swimmer]) {
+        for i in 0..l.len() {
+            let others: Vec<Seen> = l.iter().map(Swimmer::seen).collect();
+            l[i].step(1. / 30., 1., &others);
+        }
+    }
+
+    #[test]
+    fn moths_settle_on_the_time_and_keep_moving_on() {
+        for seed in 0..12 {
+            let mut moths = all(World::Moths, 6, seed);
+            let (mut rested, mut flew, mut since) = ([0; 6], [0; 6], [0; 6]);
+            for _ in 0..30 * 300 {
+                step(&mut moths);
+                for i in 0..6 {
+                    let m = &moths[i];
+                    assert!(m.x.is_finite() && m.y.is_finite() && (0.2..1.05).contains(&m.open));
+                    assert!((-140. ..WIDE + 140.).contains(&m.x) && (-90. ..TALL + 90.).contains(&m.y), "lost: {} {}", m.x, m.y);
+                    if m.flying {
+                        flew[i] += 1;
+                        since[i] = 0;
+                        continue;
+                    }
+                    rested[i] += 1;
+                    since[i] += 1;
+                    assert!(since[i] < 30 * 60, "none stays put long enough to mark the screen");
+                    if since[i] == 60 {
+                        assert!((m.x - WIDE / 2.).abs() < 270. && (m.y - 308.).abs() < 125., "by the time");
+                        let near = moths.iter().filter(|o| o.id != m.id && !o.flying && (o.x - m.x).hypot(o.y - m.y) < 88.).count();
+                        assert_eq!(0, near, "nobody on top of anybody");
+                    }
+                }
+            }
+            assert!(rested.iter().all(|n| *n > 300) && flew.iter().all(|n| *n > 60), "{rested:?} {flew:?}");
+        }
+    }
+
+    #[test]
+    fn startled_moths_leave_at_once() {
+        for seed in 0..20 {
+            let mut m = all(World::Moths, 1, seed);
+            (0..30 * 60).for_each(|_| step(&mut m));
+            let (x, y) = (m[0].x + 5., m[0].y);
+            m[0].startle(x, y);
+            (0..20).for_each(|_| step(&mut m));
+            assert!(m[0].flying);
+        }
+    }
+
+    #[test]
+    fn koi_stay_in_the_pond_and_apart() {
+        for seed in 0..12 {
+            let mut koi = all(World::Koi, 6, seed);
+            let (mut near, mut n) = (0, 0);
+            for f in 0..30 * 240 {
+                step(&mut koi);
+                if f < 30 * 20 {
+                    continue;
+                }
+                for k in &koi {
+                    assert!((-80. ..WIDE + 80.).contains(&k.x) && (-70. ..TALL + 70.).contains(&k.y), "out of the pond: {} {}", k.x, k.y);
+                    assert!(k.curve.abs() < 2.2);
+                    for o in koi.iter().filter(|o| o.id != k.id) {
+                        n += 1;
+                        near += ((o.x - k.x).hypot(o.y - k.y) < 48.) as i32;
+                    }
+                }
+            }
+            assert!((near as f32) < n as f32 * 0.06, "they mostly keep apart: {near} of {n}");
+        }
+        let mut k = all(World::Koi, 1, 3);
+        (0..600).for_each(|_| step(&mut k));
+        let (x, y) = (k[0].x, k[0].y);
+        k[0].startle(x + 40., y);
+        (0..60).for_each(|_| step(&mut k));
+        assert!((k[0].x - x).hypot(k[0].y - y) > 55., "swims off");
+    }
+
+    #[test]
+    fn everyone_has_a_place_of_their_own() {
+        for w in [World::Great, World::Clouds, World::Gale] {
+            let l = all(w, w.room().min(6), 2);
+            let slots: BTreeSet<usize> = l.iter().map(|s| s.slot).collect();
+            assert_eq!(l.len(), slots.len());
+            assert!(slots.into_iter().all(|s| s < if w == World::Great { 4 } else { 6 }));
+        }
+    }
+
+    #[test]
+    fn a_chosen_side_is_always_the_side_they_come_from() {
+        for kind in [Kind::Whale, Kind::Probe, Kind::Fox, Kind::Jelly, Kind::Kohaku, Kind::Luna] {
+            for side in [-1, 1] {
+                for seed in 0..15 {
+                    let mut one = new(kind, world(kind), seed);
+                    one.from = side;
+                    one.arrive(&[]);
+                    assert_eq!(one.x < WIDE / 2., side < 0, "{kind:?} from {side}: {}", one.x);
+                }
+            }
+        }
     }
 
     #[test]

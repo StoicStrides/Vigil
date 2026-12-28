@@ -3,11 +3,11 @@
 
 use crate::geom::{Place, Rgb};
 use crate::paper::*;
-use crate::pics::{self, Image};
+use crate::pics::{self, Dots, Image};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use windows::core::*;
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -38,12 +38,14 @@ struct Numbers {
     shape: [f32; 4],
     screen: [f32; 4],
     lamp: [f32; 4],
+    rings: [[f32; 4]; 6],
 }
 
 struct Texture {
     view: ID3D11ShaderResourceView,
     wide: f32,
     high: f32,
+    dots: Dots,
 }
 /// Direct3D's device may be used from any thread, though its context may not.
 struct Carried<T>(T);
@@ -56,9 +58,17 @@ struct Written {
     lines: Vec<(f32, f32)>,
     texture: Option<Texture>,
     used: u64,
+    /// Only the outlines, this thick: what it says, in which font, and how big.
+    line: Option<(Vec<u32>, Font, f32, f32)>,
 }
 
-type Said = (String, Font, u32, u32);
+type Said = (String, Font, u32, u32, u32);
+
+/// Somewhere to draw that isn't the screen.
+struct Sheet {
+    target: ID3D11RenderTargetView,
+    view: ID3D11ShaderResourceView,
+}
 
 pub struct Gpu {
     device: ID3D11Device,
@@ -68,12 +78,15 @@ pub struct Gpu {
     target: Option<ID3D11RenderTargetView>,
     picture: Option<ID3D11Texture2D>,
     size: (u32, u32),
+    sheets: Vec<Sheet>,
+    /// How many of those are being drawn on, one on top of another.
+    deep: usize,
     /// How many dots there are to a unit, and how bright everything is.
     k: f32,
     pub gain: f32,
 
     corner: ID3D11VertexShader,
-    shades: [ID3D11PixelShader; 5],
+    shades: [ID3D11PixelShader; 11],
     layout: ID3D11InputLayout,
     corners: ID3D11Buffer,
     used: usize,
@@ -93,6 +106,7 @@ pub struct Gpu {
     pub patient: bool,
 
     pen: ID2D1DeviceContext,
+    draw: ID2D1Factory1,
     write: IDWriteFactory5,
     /// Each weight of the typeface: a shelf with only that on it, and what Windows calls it.
     fonts: Vec<(IDWriteFontCollection1, HSTRING, DWRITE_FONT_WEIGHT)>,
@@ -110,6 +124,12 @@ const WORDS: usize = 1;
 const PLAIN: usize = 2;
 const MOON: usize = 3;
 const SHINE: usize = 4;
+const GLOW: usize = 5;
+const THREAD: usize = 6;
+const BEND: usize = 7;
+const RIPPLE: usize = 8;
+const SWELL: usize = 9;
+const DUST: usize = 10;
 
 fn shader(entry: &str, model: PCSTR) -> Result<ID3DBlob> {
     let code = include_str!("shaders.hlsl");
@@ -132,7 +152,11 @@ fn upload(device: &ID3D11Device, i: &Image) -> Result<Texture> {
         Height: i.high,
         MipLevels: i.sizes.len() as u32,
         ArraySize: 1,
-        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        Format: match i.dots {
+            Dots::Four => DXGI_FORMAT_R8G8B8A8_UNORM,
+            Dots::Two => DXGI_FORMAT_R8G8_UNORM,
+            Dots::One => DXGI_FORMAT_R8_UNORM,
+        },
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
         Usage: D3D11_USAGE_IMMUTABLE,
         BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
@@ -142,14 +166,14 @@ fn upload(device: &ID3D11Device, i: &Image) -> Result<Texture> {
         .sizes
         .iter()
         .enumerate()
-        .map(|(n, s)| D3D11_SUBRESOURCE_DATA { pSysMem: s.as_ptr() as _, SysMemPitch: (i.wide >> n).max(1) * 4, SysMemSlicePitch: 0 })
+        .map(|(n, s)| D3D11_SUBRESOURCE_DATA { pSysMem: s.as_ptr() as _, SysMemPitch: (i.wide >> n).max(1) * i.dots.size() as u32, SysMemSlicePitch: 0 })
         .collect();
     let (mut t, mut view) = (None, None);
     unsafe {
         device.CreateTexture2D(&desc, Some(data.as_ptr()), Some(&mut t))?;
         device.CreateShaderResourceView(t.as_ref().unwrap(), None, Some(&mut view))?;
     }
-    Ok(Texture { view: view.unwrap(), wide: i.wide as f32, high: i.high as f32 })
+    Ok(Texture { view: view.unwrap(), wide: i.wide as f32, high: i.high as f32, dots: i.dots })
 }
 
 impl Gpu {
@@ -176,7 +200,7 @@ impl Gpu {
             device.CreateInputLayout(&items, bytes(&code), Some(&mut layout))?;
         }
         let mut shades = vec![];
-        for entry in ["pic", "words", "plain", "moon", "shine"] {
+        for entry in ["pic", "words", "plain", "moon", "shine", "glow", "thread", "bend", "ripple", "swell", "dust"] {
             let mut p = None;
             unsafe { device.CreatePixelShader(bytes(&shader(entry, s!("ps_4_0"))?), None, Some(&mut p))? };
             shades.push(p.unwrap());
@@ -195,14 +219,15 @@ impl Gpu {
         };
         let sampler = |around: D3D11_TEXTURE_ADDRESS_MODE| -> Result<ID3D11SamplerState> {
             let desc = D3D11_SAMPLER_DESC {
-                Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                // The smaller copies keep fine hairs from sparkling, even on a wing that's nearly edge on.
+                Filter: D3D11_FILTER_ANISOTROPIC,
                 AddressU: around,
                 AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
                 AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
                 // Leans towards the sharper of the two sizes that it's between.
-                MipLODBias: -0.5,
+                MipLODBias: -0.25,
                 MaxLOD: f32::MAX,
-                MaxAnisotropy: 1,
+                MaxAnisotropy: 4,
                 ComparisonFunc: D3D11_COMPARISON_NEVER,
                 ..Default::default()
             };
@@ -235,9 +260,9 @@ impl Gpu {
         }
 
         // Words
-        let pen = unsafe {
+        let (pen, draw) = unsafe {
             let d2: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            d2.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?
+            (d2.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?, d2)
         };
         let (write, fonts) = unsafe {
             let write: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)?;
@@ -245,7 +270,7 @@ impl Gpu {
             write.RegisterFontFileLoader(&shelf)?;
             let mut fonts = vec![];
             // All four files say that they're the same font, so they're kept apart, and Windows is asked what to call each.
-            for f in [pics::SAIRA_200, pics::SAIRA_300, pics::SAIRA_400, pics::SAIRA_500] {
+            for f in [pics::SAIRA_200, pics::SAIRA_300, pics::SAIRA_400, pics::SAIRA_500, pics::CORMORANT] {
                 let file = shelf.CreateInMemoryFontFileReference(&write, f.as_ptr() as _, f.len() as u32, None)?;
                 let set = write.CreateFontSetBuilder()?;
                 set.AddFontFile(&file)?;
@@ -299,6 +324,8 @@ impl Gpu {
             target: None,
             picture: None,
             size: (0, 0),
+            sheets: vec![],
+            deep: 0,
             k: 1.,
             gain: 1.,
             used: CORNERS,
@@ -311,6 +338,7 @@ impl Gpu {
             done,
             patient: false,
             pen,
+            draw,
             write,
             fonts,
             formats: HashMap::new(),
@@ -367,6 +395,7 @@ impl Gpu {
             return Ok(());
         }
         self.target = None;
+        self.sheets.clear();
         self.size = (w, h);
         self.bound = false;
         if let Some(c) = &self.chain {
@@ -382,6 +411,7 @@ impl Gpu {
     /// Somewhere to draw that nobody sees, for taking pictures of the screens.
     pub fn canvas(&mut self, w: u32, h: u32) -> Result<()> {
         self.size = (w, h);
+        self.sheets.clear();
         self.picture = Some(self.blank(w, h)?);
         self.target = None;
         self.bound = false;
@@ -432,6 +462,7 @@ impl Gpu {
             self.target = t;
         }
         self.bound = false;
+        self.deep = 0;
         unsafe { self.context.ClearRenderTargetView(self.target.as_ref().unwrap(), &[0., 0., 0., 1.]) };
         self.tidy();
         Ok(())
@@ -487,7 +518,7 @@ impl Gpu {
     /// Which typeface the words are really in, for the self-check.
     pub fn typeface(&mut self) -> String {
         let named = |g: &mut Gpu| -> Result<String> {
-            let w = g.lay("Vigil", Font::Regular, 16., None)?;
+            let w = g.lay_out("Vigil", Font::Regular, 16., None)?;
             unsafe {
                 let mut name = [0u16; 100];
                 let mut shelf = None;
@@ -504,7 +535,7 @@ impl Gpu {
 
     /// How much room the pictures take on the graphics card, in megabytes.
     pub fn weight(&self) -> f32 {
-        self.loaded.values().map(|t| t.wide * t.high * 4. * 1.33).sum::<f32>() / 1e6
+        self.loaded.values().map(|t| t.wide * t.high * t.dots.size() as f32 * 1.33).sum::<f32>() / 1e6
     }
 
     fn collect(&mut self, wait: bool) {
@@ -526,7 +557,8 @@ impl Gpu {
         let (w, h) = self.size;
         unsafe {
             let c = &self.context;
-            c.OMSetRenderTargets(Some(std::slice::from_ref(&self.target)), None);
+            let to = if self.deep > 0 { Some(self.sheets[self.deep - 1].target.clone()) } else { self.target.clone() };
+            c.OMSetRenderTargets(Some(&[to]), None);
             c.OMSetBlendState(&self.over, None, u32::MAX);
             c.RSSetState(&self.raster);
             c.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: 0., TopLeftY: 0., Width: w as f32, Height: h as f32, MinDepth: 0., MaxDepth: 1. }]));
@@ -632,7 +664,7 @@ impl Gpu {
     }
     #[allow(clippy::too_many_arguments)]
     fn bent(&mut self, p: Pic, at: &Place, across: usize, down: usize, points: &[[f32; 2]], from: Option<&[[f32; 2]]>, t: &Tint) {
-        let Some(view) = self.loaded.get(&p).map(|t| t.view.clone()) else { return };
+        let Some((view, dots)) = self.loaded.get(&p).map(|t| (t.view.clone(), t.dots)) else { return };
         let corners: Vec<Corner> = points
             .iter()
             .enumerate()
@@ -643,7 +675,7 @@ impl Gpu {
             })
             .collect();
         let (Some(first), Some(order)) = (self.put(&corners), self.grid(across, down)) else { return };
-        if self.set(PIC, Some(&view), from.is_some(), &tinted(t)) {
+        if self.set(PIC, Some(&view), from.is_some(), &tinted(t, dots)) {
             unsafe {
                 self.context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 self.context.IASetIndexBuffer(&order, DXGI_FORMAT_R16_UINT, 0);
@@ -667,7 +699,7 @@ impl Gpu {
         Ok(f)
     }
 
-    fn lay(&mut self, text: &str, font: Font, size: f32, wrap: Option<f32>) -> Result<Written> {
+    fn lay_out(&mut self, text: &str, font: Font, size: f32, wrap: Option<f32>) -> Result<Written> {
         let px = size * self.k;
         let format = self.format(font, px)?;
         let wide: Vec<u16> = text.encode_utf16().collect();
@@ -676,13 +708,19 @@ impl Gpu {
             layout.SetWordWrapping(if wrap.is_some() { DWRITE_WORD_WRAPPING_EMERGENCY_BREAK } else { DWRITE_WORD_WRAPPING_NO_WRAP })?;
             // The typeface leaves a lot of room between lines, more than a message needs.
             layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, px * 1.36, px * 1.05)?;
+            if font == Font::Serif {
+                // Numbers that all stand on the line and are as tall as each other.
+                let how = self.write.CreateTypography()?;
+                how.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_LINING_FIGURES, parameter: 1 })?;
+                layout.SetTypography(&how, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })?;
+            }
             let mut m = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut m)?;
             let high = px * 1.36;
             let lines = (0..m.lineCount).map(|i| (i as f32 * high, (i + 1) as f32 * high)).collect();
             let k = self.k;
             let card = Card { id: self.next, w: m.widthIncludingTrailingWhitespace.min(m.layoutWidth) / k, h: m.lineCount as f32 * high / k, base: px * 1.05 / k, lines: m.lineCount };
-            Ok(Written { layout, card, lines, texture: None, used: self.frame })
+            Ok(Written { layout, card, lines, texture: None, used: self.frame, line: None })
         }
     }
 
@@ -711,7 +749,14 @@ impl Gpu {
             self.pen.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let white = self.pen.CreateSolidColorBrush(&D2D1_COLOR_F { r: 1., g: 1., b: 1., a: 1. }, None).ok()?;
             let at = corner_at(EDGE as f32);
+            if let Some((text, font, px, line)) = &c.line {
+                let shape = self.trace(text, *font, *px).ok()?;
+                self.pen.SetTransform(&Matrix3x2::translation(EDGE as f32, EDGE as f32 + c.card.base * k));
+                self.pen.DrawGeometry(&shape, &white, *line, None);
+                self.pen.SetTransform(&Matrix3x2::identity());
+            } else {
             self.pen.DrawTextLayout(at, &c.layout, &white, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            }
             let r = self.pen.EndDraw(None, None);
             self.pen.SetTarget(None);
             // Direct2D has been using the same graphics card, so nothing's where it was left.
@@ -719,17 +764,47 @@ impl Gpu {
             r.ok()?;
             let mut view = None;
             self.device.CreateShaderResourceView(&t, None, Some(&mut view)).ok()?;
-            self.cards.get_mut(&id)?.texture = Some(Texture { view: view?, wide: w as f32, high: h as f32 });
+            self.cards.get_mut(&id)?.texture = Some(Texture { view: view?, wide: w as f32, high: h as f32, dots: Dots::Four });
         }
         Some(())
     }
 
-    /// Throws away words that haven't been needed for a while.
+    /// The outlines of some numbers, standing at nothing.
+    fn trace(&self, text: &[u32], font: Font, px: f32) -> Result<ID2D1PathGeometry1> {
+        unsafe {
+            let face = self.face(font)?;
+            let mut signs = vec![0u16; text.len()];
+            face.GetGlyphIndices(text.as_ptr(), text.len() as u32, signs.as_mut_ptr())?;
+            let steps = self.steps(&face, &signs, px)?;
+            let shape = self.draw.CreatePathGeometry()?;
+            let sink = shape.Open()?;
+            face.GetGlyphRunOutline(px, signs.as_ptr(), Some(steps.as_ptr()), None, signs.len() as u32, false, false, &sink)?;
+            sink.Close()?;
+            Ok(shape)
+        }
+    }
+    fn face(&self, font: Font) -> Result<IDWriteFontFace> {
+        unsafe { self.fonts[font as usize].0.cast::<IDWriteFontCollection>()?.GetFontFamily(0)?.GetFont(0)?.CreateFontFace() }
+    }
+    /// How far it is from the start of each to the start of the next.
+    fn steps(&self, face: &IDWriteFontFace, signs: &[u16], px: f32) -> Result<Vec<f32>> {
+        unsafe {
+            let mut all = DWRITE_FONT_METRICS::default();
+            face.GetMetrics(&mut all);
+            let mut each = vec![DWRITE_GLYPH_METRICS::default(); signs.len()];
+            face.GetDesignGlyphMetrics(signs.as_ptr(), signs.len() as u32, each.as_mut_ptr(), false)?;
+            Ok(each.iter().map(|g| g.advanceWidth as f32 * px / all.designUnitsPerEm as f32).collect())
+        }
+    }
+
+    /// Throws away words that haven't been needed for a while, and big ones as soon as they aren't.
     fn tidy(&mut self) {
-        if self.cards.len() < 80 || self.frame % 64 != 0 {
+        let room = |c: &Written| c.texture.as_ref().map_or(0., |t| t.wide * t.high * 4.);
+        let full = self.cards.values().map(room).sum::<f32>() > 6e7;
+        if !full && (self.cards.len() < 80 || self.frame % 64 != 0) {
             return;
         }
-        let old = self.frame.saturating_sub(240);
+        let old = self.frame.saturating_sub(if full { 2 } else { 240 });
         self.cards.retain(|_, c| c.used >= old);
         let cards = &self.cards;
         self.written.retain(|_, id| cards.contains_key(id));
@@ -737,15 +812,15 @@ impl Gpu {
 }
 
 /// Room around words, so that nothing's cut off at the sides.
-const EDGE: u32 = 4;
+const EDGE: u32 = 12;
 
 fn corner_at(v: f32) -> Vector2 {
     Vector2 { X: v, Y: v }
 }
 
-fn tinted(t: &Tint) -> Numbers {
+fn tinted(t: &Tint, dots: Dots) -> Numbers {
     let row = |r: [f32; 3]| [r[0], r[1], r[2], 0.];
-    Numbers { rows: t.m.map(row), ink: [0., 0., 0., t.alpha], ..Default::default() }
+    Numbers { rows: t.m.map(row), ink: [0., 0., 0., t.alpha], shape: [(dots == Dots::Two) as i32 as f32, 0., 0., 0.], ..Default::default() }
 }
 fn inked(c: Rgb, a: f32) -> [f32; 4] {
     [c.0, c.1, c.2, a]
@@ -772,8 +847,8 @@ impl Paper for Gpu {
         if t.alpha < 0.002 {
             return;
         }
-        if let Some(view) = self.loaded.get(&p).map(|t| t.view.clone()) {
-            self.square(at, to, [0., 0., 1., 1.], PIC, Some(&view), &tinted(t));
+        if let Some((view, dots)) = self.loaded.get(&p).map(|t| (t.view.clone(), t.dots)) {
+            self.square(at, to, [0., 0., 1., 1.], PIC, Some(&view), &tinted(t, dots));
         }
     }
     fn mesh(&mut self, p: Pic, at: &Place, across: usize, down: usize, points: &[[f32; 2]], t: &Tint) {
@@ -782,11 +857,127 @@ impl Paper for Gpu {
     fn wrapped(&mut self, p: Pic, at: &Place, across: usize, down: usize, points: &[[f32; 2]], from: &[[f32; 2]], t: &Tint) {
         self.bent(p, at, across, down, points, Some(from), t);
     }
+    fn glow(&mut self, p: Pic, at: &Place, to: [f32; 4], c: Rgb, alpha: f32) {
+        if let Some(view) = self.loaded.get(&p).map(|t| t.view.clone()) {
+            self.square(at, to, [0., 0., 1., 1.], GLOW, Some(&view), &Numbers { ink: inked(c, alpha), ..Default::default() });
+        }
+    }
     fn oval(&mut self, at: &Place, x: f32, y: f32, rx: f32, ry: f32, c: Rgb, alpha: f32) {
+        self.ring(at, x, y, rx, ry, 0., c, alpha);
+    }
+    fn ring(&mut self, at: &Place, x: f32, y: f32, rx: f32, ry: f32, line: f32, c: Rgb, alpha: f32) {
+        if alpha < 0.002 || rx <= 0. || ry <= 0. {
+            return;
+        }
         let k = at.a.hypot(at.b);
-        let more = 1.5 / k;
-        let n = Numbers { ink: inked(c, alpha), shape: [rx, ry, 0., 0.], screen: [0., 0., 0., k], lamp: [0., 0., 0., 1.], ..Default::default() };
+        let more = 1.5 / k + line / 2.;
+        let n = Numbers { ink: inked(c, alpha), shape: [rx, ry, 0., line], screen: [0., 0., 0., k], lamp: [0., 0., 0., 1.], ..Default::default() };
         self.square(&at.shift(x, y), [-rx - more, -ry - more, (rx + more) * 2., (ry + more) * 2.], [0.; 4], PLAIN, None, &n);
+    }
+    fn crescent(&mut self, at: &Place, x: f32, y: f32, size: f32, off: (f32, f32), r: f32, c: Rgb, alpha: f32) {
+        let k = at.a.hypot(at.b);
+        let w = size + 1.5 / k;
+        let n = Numbers { ink: inked(c, alpha), shape: [size, size, 0., 0.], screen: [0., 0., 0., k], lamp: [off.0, off.1, r, 2.], ..Default::default() };
+        self.square(&at.shift(x, y), [-w, -w, w * 2., w * 2.], [0.; 4], PLAIN, None, &n);
+    }
+    fn fade(&mut self, at: &Place, to: [f32; 4], c: Rgb, top: f32, low: f32) {
+        let (hw, hh) = (to[2] / 2., to[3] / 2.);
+        let n = Numbers { ink: inked(c, 1.), shape: [hw, hh, top, low], lamp: [0., 0., 0., 3.], ..Default::default() };
+        self.square(&at.shift(to[0] + hw, to[1] + hh), [-hw, -hh, hw * 2., hh * 2.], [0.; 4], PLAIN, None, &n);
+    }
+    fn ribbon(&mut self, at: &Place, points: &[[f32; 2]], line: f32, closed: bool, c: Rgb, alpha: f32) {
+        let n = points.len();
+        if n < 2 || alpha < 0.002 {
+            return;
+        }
+        let k = at.a.hypot(at.b);
+        let half = line / 2. + 1. / k;
+        let away = |a: [f32; 2], b: [f32; 2]| {
+            let (x, y) = (b[0] - a[0], b[1] - a[1]);
+            let l = x.hypot(y).max(1e-6);
+            (-y / l, x / l)
+        };
+        let count = if closed { n + 1 } else { n };
+        let mut corners = Vec::with_capacity(count * 2);
+        for j in 0..count {
+            let i = j % n;
+            let p = points[i];
+            let before = if i > 0 { Some(points[i - 1]) } else { closed.then(|| points[n - 1]) };
+            let after = if i + 1 < n { Some(points[i + 1]) } else { closed.then(|| points[0]) };
+            let a = before.map(|b| away(b, p));
+            let b = after.map(|b| away(p, b));
+            let (a, b) = (a.or(b).unwrap(), b.or(a).unwrap());
+            // At a corner it leans half way between the two, and a little further out to stay as wide.
+            let (x, y) = (a.0 + b.0, a.1 + b.1);
+            let l = x.hypot(y).max(0.2);
+            let (x, y) = (x / l, y / l);
+            let out = half / (x * a.0 + y * a.1).max(0.4);
+            for side in [-1., 1.] {
+                let (px, py) = at.of(p[0] + x * out * side, p[1] + y * out * side);
+                corners.push(Corner { at: [px, py], on: [0.; 2], here: [half * side, 0.] });
+            }
+        }
+        let Some(first) = self.put(&corners) else { return };
+        let n = Numbers { ink: inked(c, alpha), shape: [line / 2., 0., 0., 0.], screen: [0., 0., 0., k], ..Default::default() };
+        if self.set(THREAD, None, false, &n) {
+            unsafe {
+                self.context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+                self.context.Draw(corners.len() as u32, first);
+            }
+        }
+    }
+    fn sheet(&mut self) {
+        let (w, h) = self.size;
+        if self.sheets.len() == self.deep {
+            let made = || -> Result<Sheet> {
+                let t = self.blank(w, h)?;
+                let (mut target, mut view) = (None, None);
+                unsafe {
+                    self.device.CreateRenderTargetView(&t, None, Some(&mut target))?;
+                    self.device.CreateShaderResourceView(&t, None, Some(&mut view))?;
+                }
+                Ok(Sheet { target: target.unwrap(), view: view.unwrap() })
+            };
+            // Without one, everything's drawn straight onto the screen, and nothing's done to it.
+            let Ok(s) = made() else { return };
+            self.sheets.push(s);
+        }
+        self.deep += 1;
+        self.bound = false;
+        unsafe {
+            self.context.PSSetShaderResources(0, Some(&[None]));
+            self.context.ClearRenderTargetView(&self.sheets[self.deep - 1].target, &[0.; 4]);
+        }
+    }
+    fn lay(&mut self, at: &Place, fx: &Fx) {
+        if self.deep == 0 {
+            return;
+        }
+        self.deep -= 1;
+        self.bound = false;
+        let view = self.sheets[self.deep].view.clone();
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let mut n = Numbers { rows: [[at.a / w, at.d / h, at.x / w, at.y / h], [0.; 4], [0.; 4]], ..Default::default() };
+        let shade = match *fx {
+            Fx::Bend { x, y, much } => {
+                n.lamp = [x, y, much, 0.];
+                BEND
+            }
+            Fx::Ripple { rings, n: count } => {
+                n.rings = rings;
+                n.lamp[0] = count as f32;
+                RIPPLE
+            }
+            Fx::Swell { t, foot, much } => {
+                n.lamp = [t, foot, much, 0.];
+                SWELL
+            }
+            Fx::Dust { gone } => {
+                n.lamp[0] = gone;
+                DUST
+            }
+        };
+        self.square(at, [-at.x / at.a, -at.y / at.d, w / at.a, h / at.d], [0., 0., 1., 1.], shade, Some(&view), &n);
     }
     fn block(&mut self, at: &Place, to: [f32; 4], round: f32, line: f32, c: Rgb, alpha: f32) {
         if to[2] <= 0. || to[3] <= 0. || alpha <= 0. {
@@ -816,12 +1007,36 @@ impl Paper for Gpu {
     }
 
     fn set(&mut self, text: &str, font: Font, size: f32, wrap: Option<f32>) -> Card {
-        let key = (text.to_string(), font, size.to_bits(), wrap.map_or(0, f32::to_bits));
+        let key = (text.to_string(), font, size.to_bits(), wrap.map_or(0, f32::to_bits), 0);
         if let Some(c) = self.written.get(&key).and_then(|id| self.cards.get_mut(id)) {
             c.used = self.frame;
             return c.card;
         }
-        let Ok(w) = self.lay(text, font, size, wrap) else { return Card::default() };
+        let Ok(w) = self.lay_out(text, font, size, wrap) else { return Card::default() };
+        let card = w.card;
+        self.cards.insert(self.next, w);
+        self.written.insert(key, self.next);
+        self.next += 1;
+        card
+    }
+    fn outline(&mut self, text: &str, font: Font, size: f32, line: f32) -> Card {
+        let key = (text.to_string(), font, size.to_bits(), 0, line.to_bits());
+        if let Some(c) = self.written.get(&key).and_then(|id| self.cards.get_mut(id)) {
+            c.used = self.frame;
+            return c.card;
+        }
+        let Ok(mut w) = self.lay_out(text, font, size, None) else { return Card::default() };
+        let codes: Vec<u32> = text.chars().map(|c| c as u32).collect();
+        let mut signs = vec![0u16; codes.len()];
+        let px = size * self.k;
+        let wide = self.face(font).and_then(|f| {
+            unsafe { f.GetGlyphIndices(codes.as_ptr(), codes.len() as u32, signs.as_mut_ptr())? };
+            self.steps(&f, &signs, px)
+        });
+        if let Ok(all) = wide {
+            w.card.w = all.iter().sum::<f32>() / self.k;
+            w.line = Some((codes, font, px, line * self.k));
+        }
         let card = w.card;
         self.cards.insert(self.next, w);
         self.written.insert(key, self.next);

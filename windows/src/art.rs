@@ -270,7 +270,7 @@ impl Art {
 
     /// [plain] keeps the picture's own colours, and [glass] turns it into the clock's.
     #[allow(clippy::too_many_arguments)]
-    pub fn scenery(&self, c: &mut dyn Paper, at: &Place, world: World, wide: f32, t: f32, dx: f32, dy: f32, level: f32, alpha: f32, flipped: bool, plain: &Tint, glass: &Tint) {
+    pub fn scenery(&self, c: &mut dyn Paper, at: &Place, world: World, wide: f32, t: f32, dx: f32, dy: f32, level: f32, alpha: f32, flipped: bool, cities: f32, plain: &Tint, glass: &Tint) {
         if alpha < 0.01 {
             return;
         }
@@ -284,8 +284,9 @@ impl Art {
             let top = TALL - h * 0.96 + dy * 0.3;
             let to = [mid - w / 2., top, w, h];
             c.oval(at, mid, top + w * 0.008 + w, w, w, Rgb::BLACK, 1.);
-            c.pic(self.towns, at, to, &plain.at(alpha * lerp(0.5, 0.85, level)));
-            c.pic(self.air, at, to, &glass.at(alpha * lerp(0.45, 1., level)));
+            // The lights come on as it gets dark, and the air is brighter while it isn't.
+            c.pic(self.towns, at, to, &plain.at(alpha * lerp(0.10, 1., cities) * lerp(0.5, 0.85, level)));
+            c.pic(self.air, at, to, &glass.at(alpha * lerp(1., 0.86, cities) * lerp(0.45, 1., level)));
         } else if world == World::Hole {
             if !self.hole.iter().all(|p| c.has(*p)) {
                 return;

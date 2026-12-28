@@ -27,6 +27,7 @@ pub enum Font {
     Light,
     Regular,
     Medium,
+    Serif,
 }
 
 /// Some words that are ready to be put on the screen, in units of the stage.
@@ -49,6 +50,20 @@ pub struct Lamp {
     pub tint: Rgb,
 }
 
+/// What the graphics card can do to a sheet that's been drawn on, before it's laid down. Everything's in units of the stage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fx {
+    /// What gravity does to anything seen past the black hole. Light that arrives at one place on the screen set out from
+    /// another, nearer the middle, and close in it comes from the far side, so everything's seen twice.
+    Bend { x: f32, y: f32, much: f32 },
+    /// Rings spreading on the surface of a pond, which move whatever's seen in it. Each is where, how long ago, and how strong.
+    Ripple { rings: [[f32; 4]; 6], n: usize },
+    /// The time, seen in a rough sea. [foot] is where the numbers stand.
+    Swell { t: f32, foot: f32, much: f32 },
+    /// Numbers turning to dust. [gone] is how much of them has blown away.
+    Dust { gone: f32 },
+}
+
 pub trait Paper {
     /// Says which pictures are wanted from now on. The rest may be forgotten.
     fn want(&mut self, all: &[Pic]);
@@ -59,7 +74,30 @@ pub trait Paper {
     fn mesh(&mut self, p: Pic, at: &Place, across: usize, down: usize, points: &[[f32; 2]], t: &Tint);
     /// The same again, but [from] says which part of the picture is at each corner, and it goes round and round.
     fn wrapped(&mut self, p: Pic, at: &Place, across: usize, down: usize, points: &[[f32; 2]], from: &[[f32; 2]], t: &Tint);
+    /// A picture of nothing but light, added to whatever's there already.
+    fn glow(&mut self, p: Pic, at: &Place, to: [f32; 4], c: Rgb, alpha: f32);
     fn oval(&mut self, at: &Place, x: f32, y: f32, rx: f32, ry: f32, c: Rgb, alpha: f32);
+    /// Only the line around it.
+    #[allow(clippy::too_many_arguments)]
+    fn ring(&mut self, at: &Place, x: f32, y: f32, rx: f32, ry: f32, line: f32, c: Rgb, alpha: f32);
+    /// What's left of a disc at [x] and [y] when another, as big as [r] says and [off] away from it, has covered some of it.
+    #[allow(clippy::too_many_arguments)]
+    fn crescent(&mut self, at: &Place, x: f32, y: f32, size: f32, off: (f32, f32), r: f32, c: Rgb, alpha: f32);
+    /// A smooth line through all of these.
+    fn ribbon(&mut self, at: &Place, points: &[[f32; 2]], line: f32, closed: bool, c: Rgb, alpha: f32);
+    /// Straight lines from each to the next, with round corners.
+    fn joined(&mut self, at: &Place, points: &[[f32; 2]], line: f32, c: Rgb, alpha: f32) {
+        for p in points.windows(2) {
+            let (dx, dy) = (p[1][0] - p[0][0], p[1][1] - p[0][1]);
+            let at = at.shift(p[0][0], p[0][1]).turn(dy.atan2(dx).to_degrees());
+            self.block(&at, [-line / 2., -line / 2., dx.hypot(dy) + line, line], line / 2., 0., c, alpha);
+        }
+    }
+    /// A block that goes from one strength at the top to another at the bottom.
+    fn fade(&mut self, at: &Place, to: [f32; 4], c: Rgb, top: f32, low: f32);
+    /// Starts drawing on a clear sheet instead, until it's laid down with something done to it.
+    fn sheet(&mut self);
+    fn lay(&mut self, at: &Place, fx: &Fx);
     /// Filled, or only its edge if [line] is more than 0.
     fn block(&mut self, at: &Place, to: [f32; 4], round: f32, line: f32, c: Rgb, alpha: f32);
     /// One of the three rows of trees by moonlight, and then whatever light falls on it.
@@ -67,6 +105,8 @@ pub trait Paper {
 
     /// Gets some words ready, on lines no longer than [wrap] if that's given.
     fn set(&mut self, text: &str, font: Font, size: f32, wrap: Option<f32>) -> Card;
+    /// Only the outlines of some numbers, this thick.
+    fn outline(&mut self, text: &str, font: Font, size: f32, line: f32) -> Card;
     fn words(&mut self, text: &str, font: Font, size: f32) -> Card {
         self.set(text, font, size, None)
     }
@@ -88,6 +128,8 @@ pub struct Nothing {
     pub put: Vec<(String, f32, f32, f32, usize)>,
     /// When each picture was drawn, in the same way.
     pub pics: Vec<(Pic, usize)>,
+    pub fx: Vec<Fx>,
+    sheets: usize,
 }
 impl Paper for Nothing {
     fn want(&mut self, _: &[Pic]) {}
@@ -107,8 +149,39 @@ impl Paper for Nothing {
     fn wrapped(&mut self, p: Pic, at: &Place, across: usize, down: usize, points: &[[f32; 2]], _: &[[f32; 2]], t: &Tint) {
         self.mesh(p, at, across, down, points, t);
     }
-    fn oval(&mut self, _: &Place, _: f32, _: f32, _: f32, _: f32, _: Rgb, _: f32) {
+    fn glow(&mut self, p: Pic, at: &Place, to: [f32; 4], c: Rgb, alpha: f32) {
+        assert!(c.0.is_finite());
+        self.pic(p, at, to, &Tint::AS_IS.at(alpha));
+    }
+    fn oval(&mut self, _: &Place, x: f32, y: f32, rx: f32, ry: f32, _: Rgb, alpha: f32) {
+        assert!([x, y, rx, ry, alpha].iter().all(|v| v.is_finite()));
         self.drawn += 1;
+    }
+    fn ring(&mut self, at: &Place, x: f32, y: f32, rx: f32, ry: f32, _: f32, c: Rgb, alpha: f32) {
+        self.oval(at, x, y, rx, ry, c, alpha);
+    }
+    fn crescent(&mut self, at: &Place, x: f32, y: f32, size: f32, off: (f32, f32), r: f32, c: Rgb, alpha: f32) {
+        self.oval(at, x + off.0, y + off.1, size, r, c, alpha);
+    }
+    fn ribbon(&mut self, _: &Place, points: &[[f32; 2]], _: f32, _: bool, _: Rgb, alpha: f32) {
+        assert!(alpha.is_finite() && points.iter().flatten().all(|v| v.is_finite()));
+        self.drawn += 1;
+    }
+    fn fade(&mut self, _: &Place, _: [f32; 4], _: Rgb, _: f32, _: f32) {
+        self.drawn += 1;
+    }
+    fn sheet(&mut self) {
+        assert!(self.sheets < 3, "too many sheets on top of each other");
+        self.sheets += 1;
+    }
+    fn lay(&mut self, _: &Place, fx: &Fx) {
+        assert!(self.sheets > 0);
+        self.sheets -= 1;
+        self.drawn += 1;
+        self.fx.push(*fx);
+    }
+    fn outline(&mut self, text: &str, font: Font, size: f32, _: f32) -> Card {
+        self.set(text, font, size, None)
     }
     fn block(&mut self, _: &Place, _: [f32; 4], _: f32, _: f32, _: Rgb, _: f32) {
         self.drawn += 1;

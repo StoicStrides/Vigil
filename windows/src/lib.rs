@@ -1,4 +1,6 @@
 pub mod art;
+pub mod edit;
+pub mod face;
 pub mod geom;
 #[cfg(windows)]
 pub mod gpu;
@@ -6,6 +8,7 @@ pub mod gpu;
 pub mod inbox;
 pub mod look;
 pub mod mail;
+pub mod page;
 pub mod panel;
 pub mod paper;
 pub mod pics;
@@ -14,5 +17,7 @@ pub mod room;
 pub mod shell;
 #[cfg(windows)]
 pub mod shots;
+pub mod sky;
 pub mod swim;
 pub mod view;
+pub mod wild;
