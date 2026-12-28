@@ -79,4 +79,23 @@ class SwimTest {
         for (w in World.entries) assertEquals(6, w.kinds.size)
         assertEquals(18, World.entries.flatMap { it.kinds }.toSet().size); assertEquals(Kind.entries.size, 18)
     }
+
+    @Test fun theTimeWandersEvenlyAndTooSlowlyToSee() {
+        val start = 29_700_000L; val days = 101L * 67; val across = IntArray(10); val down = IntArray(10)
+        for (m in start until start + days) {
+            assertTrue("no jumps", abs(Roam.x(m + 1) - Roam.x(m)) * 48 < 2 && abs(Roam.y(m + 1) - Roam.y(m)) * 22 < 1.5f)
+            across[((Roam.x(m) + 1) * 4.999f).toInt()]++; down[((Roam.y(m) + 1) * 4.999f).toInt()]++
+        }
+        // No tenth of the way gets much more than a tenth of the time.
+        for (n in across + down) assertTrue("evenly spread", n in (days * .07).toInt()..(days * .13).toInt())
+        assertTrue("both ways round", (0L..1).map { Roam.flipped(start + it * 1440) }.toSet().size == 2)
+    }
+
+    @Test fun animalsGoWithTheTrees() {
+        for (seed in 0..40) {
+            val one = Swimmer(Kind.OWL, World.FOREST, wide, Random(seed)); one.trees = 24f; one.scatter(emptyList(), .5f); assertTrue(Trees.gap(one.x, wide, false, 24f) >= 0)
+            one.trees = -20f; assertTrue("it stays in its gap", Trees.gap(one.x, wide, false, -20f) >= 0); val fish = Swimmer(Kind.WHALE, World.OCEAN, wide, Random(seed)); val x = fish.x; fish.trees = 9f; assertTrue(fish.x == x)
+        }
+        assertTrue("the trees reach both sides", Wood.room(893f) in 20f..30f && Wood.room(1000f) == 0f)
+    }
 }

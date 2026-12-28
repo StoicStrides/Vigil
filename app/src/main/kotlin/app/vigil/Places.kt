@@ -28,18 +28,19 @@ class Places(private val assets: AssetManager, private val ready: () -> Unit) {
     }
 
     /** [plain] is an ordinary paint, and [tint] is one that turns the picture into the clock's colour. */
-    fun draw(c: Canvas, wide: Float, t: Float, dx: Float, dy: Float, level: Float, alpha: Float, plain: Paint, tint: Paint) {
+    fun draw(c: Canvas, wide: Float, t: Float, dx: Float, dy: Float, level: Float, alpha: Float, flipped: Boolean, plain: Paint, tint: Paint) {
         if (pictures.isEmpty() || alpha < .01f) return
         if (world == World.ORBIT) {
-            val w = max(1000f, wide + 30); val h = w * .124f; box.set((wide - w) / 2 + dx, 284 + dy * .3f, (wide + w) / 2 + dx, 284 + dy * .3f + h)
+            val w = max(1000f, wide + 104); val h = w * .124f; box.set((wide - w) / 2 + dx, 284 + dy * .4f, (wide + w) / 2 + dx, 284 + dy * .4f + h)
             val r = w; c.drawCircle((wide) / 2 + dx, box.top + w * .008f + r, r, black)
             plain.alpha = (alpha * lerp(.5f, .85f, level) * 255).toInt(); c.drawBitmap(pictures[0], null, box, plain)
             tint.alpha = (alpha * lerp(.45f, 1f, level) * 255).toInt(); c.drawBitmap(pictures[1], null, box, tint)
         } else {
             // Anything that passes behind it is gone.
             val x = wide / 2 + dx; val y = 192 + dy; black.alpha = 255; if (alpha > .5f) c.drawCircle(x, y, 114f, black)
-            box.set(x - 389.4f, y - 224.2f, x + 389.4f, y + 224.2f); val f = (t / 3.2f).mod(6f); val i = f.toInt(); val k = f - i; val a = alpha * lerp(.34f, .80f, level) * 255
+            c.save(); if (flipped) c.scale(-1f, 1f, x, y); box.set(x - 389.4f, y - 224.2f, x + 389.4f, y + 224.2f); val f = (t / 3.2f).mod(6f); val i = f.toInt(); val k = f - i; val a = alpha * lerp(.34f, .80f, level) * 255
             tint.alpha = a.toInt(); c.drawBitmap(pictures[i], null, box, tint); if (k > .02f) { tint.alpha = (a * k).toInt(); c.drawBitmap(pictures[(i + 1) % 6], null, box, tint) }
+            c.restore()
         }
     }
 }

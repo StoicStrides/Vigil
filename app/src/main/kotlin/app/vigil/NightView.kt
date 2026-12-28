@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.os.Build
 import android.os.SystemClock
 import android.text.Layout
@@ -53,7 +55,8 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         var x = 0f; var y = 0f
         /** Where it was last seen, and how clearly, for the light that it gives off. */
         var lampX = 0f; var lampY = 0f; var lamp = 0f
-        var name = ""; var half = 0f; var named: Mail? = null
+        /** Its name, in one line or two, and how big and how wide that is. */
+        var name = ""; var rest = ""; var point = 19f; var half = 0f; var named: Mail? = null
         val tint = Tint()
     }
 
@@ -87,6 +90,9 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
     private val medium = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = resources.getFont(R.font.saira_500) }
     private val body = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = resources.getFont(R.font.saira_300) }
     private val pic = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG); private val plain = Paint(Paint.FILTER_BITMAP_FLAG); private val glass = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val cover = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = PorterDuffColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN) }; private var solid = false
+    /** How far the time has wandered, and which way round the black hole is. */
+    private var dx = 0f; private var dy = 0f; private var side = false
     private var glassHue = 0; private var glassGain = -1f; private val scenery = Tint()
     private val again = Runnable { invalidate() }
     private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -123,7 +129,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
             val (m, kind) = p; val here = ones.firstOrNull { it.mail.key == m.key && !it.leaving && it.sent == 0 }
             if (here != null && here.kind == kind) { if (here.mail != m) { if (m.lines != here.mail.lines) { notice(here); here.poke = .6f }; here.mail = m; if (reading == here) lay() }; continue }
             here?.leaving = true
-            val s = Swimmer(kind, look.world, wide); val others = ones.filter { !it.leaving && it.sent == 0 }.map { it.swim }; val o = One(m, s)
+            val s = Swimmer(kind, look.world, wide); if (minute >= 0) s.trees = trees(); val others = ones.filter { !it.leaving && it.sent == 0 }.map { it.swim }; val o = One(m, s)
             if (started) { s.arrive(others); if (kind == Kind.ANGLER) o.body = 0f; notice(o); feel.arrive(kind) } else s.scatter(others, (i + .7f) / (shown.size + .4f))
             o.flip = s.dir.toFloat(); ones += o
         }
@@ -179,38 +185,38 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         val company = ones.any { !it.leaving && it.sent == 0 }; high = ease(high, if (company || look.world.clock.second < 100 || look.world == World.ORBIT || look.world == World.FOREST) 0f else 1f, dt, 1.4f)
         val stamp = System.currentTimeMillis() / 60_000; if (stamp != minute) tell(stamp, dt > 0 && pace > 0)
         change = min(1f, change + dt / .7f)
-        // It never sits in quite the same place for two minutes running, which protects the screen.
-        val dx = (if (look.world.clock.second < 100) 3 else 11) * sin(minute * .7f); val dy = (if (look.world.clock.second < 100) 2.5f else 6f) * cos(minute * .43f)
+        // It wanders, too slowly to see, which protects the screen.
+        val hole = look.world.clock.second < 100; dx = Roam.x(minute) * if (hole) 40 else 48; dy = Roam.y(minute) * if (hole) 18 else 22
         val home = look.world.clock; val cx = lerp(wide / 2 + dx, wide - 78, soft(open)); val cy = lerp(lerp(home.first, 196f, high) + dy, 52f, soft(open)); val size = lerp(home.second * if (home.second < 100) min(1.04f, look.clockSize) else look.clockSize, 52f, soft(open))
 
         swimmers.clear(); for (o in ones) if (!o.leaving && o.sent == 0) swimmers += o.swim
         var n = 0
         while (n < ones.size) { val o = ones[n]; if (live(o, dt, open)) n++ else ones.removeAt(n) }
 
-        c.save(); c.scale(K, K)
+        c.save(); c.scale(K, K); solid = ones.isNotEmpty() || hole || look.world == World.ORBIT || look.world == World.FOREST
         val by = if (look.matching) 1f else night; val shown = soft((lit - .25f) / .6f)
-        if (look.world.clock.second < 100 || look.world == World.ORBIT) { if (want > 0 || amp > 0 || look.moving && company) place += dt; tintGlass(hue, 0f); pic.colorFilter = scenery.of(hue, by, 0f, 1f); places.draw(c, wide, place, dx, dy, level, (1 - soft(open)) * shown, pic, glass) }
-        for (o in ones) if (o.swim.near < .8f) draw(c, o, cx, cy, level, hue, by, shown)
-        if (look.world == World.FOREST) forest(c, dt, cx, cy, level, hue, by, shown, open)
+        if (look.world.clock.second < 100 || look.world == World.ORBIT) { if (want > 0 || amp > 0 || look.moving && company) place += dt; tintGlass(hue, 0f); pic.colorFilter = scenery.of(hue, by, 0f, 1f); places.draw(c, wide, place, dx, dy, level, (1 - soft(open)) * shown, side, pic, glass) }
+        // Everybody passes behind the time, names and all, so there's always a clock to read.
+        if (look.world == World.FOREST) { forest(c, dt, cx, cy, level, hue, by, shown, open); for (o in ones) if (o.read >= .02f) { draw(c, o, cx, cy, level, hue, by, shown); tag(c, o, level, open, hue, dt, shown) } }
+        else { for (o in ones) if (o.swim.near < .8f) draw(c, o, cx, cy, level, hue, by, shown); for (o in ones) if (o.swim.near >= .8f) draw(c, o, cx, cy, level, hue, by, shown); for (o in ones) tag(c, o, level, open, hue, dt, shown) }
         time(c, cx, cy, size, hue, level, open)
-        for (o in ones) if (look.world == World.FOREST) { if (o.read >= .02f) draw(c, o, cx, cy, level, hue, by, shown) } else if (o.swim.near >= .8f) draw(c, o, cx, cy, level, hue, by, shown)
         c.restore()
-        for (o in ones) tag(c, o, level, open, hue, dt, shown)
-        if (waiting > 0 && open < 1) { small.textSize = 17 * K; small.color = hue; small.alpha = (130 * (1 - open)).toInt(); c.drawText("+$waiting more", (wide - 60) * K, 26 * K, small) }
+        if (waiting > 0 && open < 1) { small.textSize = 17 * K; small.color = hue; small.alpha = (130 * (1 - open)).toInt(); c.drawText("+$waiting more", (wide - 84 + dx * .5f) * K, (32 + dy * .4f) * K, small) }
         reading?.let { if (it.read > .25f) letter(c, it, hue, unit((it.read - .25f) / .75f)) }
         next(want, company, now)
     }
 
     private val veil = Paint()
-    /** The trees, whoever's between them, and the light from their eyes on the bark. */
+    private fun trees() = Roam.x(minute) * Wood.room(wide)
+    /** The trees, whoever's between them, and the light from their eyes on the bark. Names go in and out of the trees with the eyes that they belong to. */
     private fun forest(c: Canvas, dt: Float, cx: Float, cy: Float, level: Float, hue: Int, by: Float, shown: Float, open: Float) {
         if (wood.here) grown = min(1f, grown + dt / 1.6f)
         var far = false; var near = false; for (o in ones) if (o.read < .02f) if (o.kind.behind) far = true else near = true
         val dim = lerp(1f, lerp(.5f, 1f, look.nightLevel), night); wood.begin(look.moon * dim, blend(MOONLIGHT, look.nightColour, night), far, near)
         for (o in ones) if (o.read < .02f) wood.add(o.lampX, o.lampY, blend(if (look.eyeLight == "plain") PLAIN else o.kind.ink, hue, by), o.lamp * (1 - .88f * o.swim.shut) * (1 + .5f * o.poke) * dim * if (o.kind == Kind.OTHER) .45f else .84f, o.kind.behind)
-        val shift = 5 * sin(minute * .045f)
-        wood.draw(c, 0, K, wide, shift); for (o in ones) if (o.read < .02f && o.kind.behind) draw(c, o, cx, cy, level, hue, by, shown)
-        wood.draw(c, 1, K, wide, shift); for (o in ones) if (o.read < .02f && !o.kind.behind) draw(c, o, cx, cy, level, hue, by, shown)
+        val shift = trees()
+        wood.draw(c, 0, K, wide, shift); for (o in ones) if (o.read < .02f && o.kind.behind) { draw(c, o, cx, cy, level, hue, by, shown); tag(c, o, level, open, hue, dt, shown) }
+        wood.draw(c, 1, K, wide, shift); for (o in ones) if (o.read < .02f && !o.kind.behind) { draw(c, o, cx, cy, level, hue, by, shown); tag(c, o, level, open, hue, dt, shown) }
         wood.draw(c, 2, K, wide, shift)
         val hidden = 1 - soft(grown) * shown * (1 - .72f * soft(open)); if (hidden > .004f) { veil.color = Color.argb((hidden * 255).toInt(), 0, 0, 0); c.drawRect(0f, 0f, wide, TALL, veil) }
     }
@@ -248,7 +254,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         val goalY = when (k) { Kind.JELLY -> 148f; Kind.STAG -> 252f; Kind.OWL, Kind.FOX -> 222f; Kind.WOLF, Kind.LYNX -> 214f; else -> 205f }
         // The others move aside while you read.
         val aside = if (o.push > 0) sign(s.x - wide * .3f).let { if (it == 0f) 1f else it } * 120 * o.push * o.push else 0f
-        o.x = lerp(s.x + aside, wide * .215f + when (k) { Kind.COMET -> 118f; Kind.SQUID -> 34f; else -> 0f }, e) + o.drag; o.y = lerp(s.y, goalY, e) - abs(o.drag) * .05f
+        val still = !look.moving && !wood; o.x = lerp(s.x + aside + if (still) dx else 0f, wide * .215f + when (k) { Kind.COMET -> 118f; Kind.SQUID -> 34f; else -> 0f }, e) + o.drag; o.y = lerp(s.y + if (still) dy else 0f, goalY, e) - abs(o.drag) * .05f
         // Dimmer ones are darker, not see-through.
         val shine = if (wood) lerp(1.45f, 1f, e) * lerp(1f, lerp(.45f, 1f, look.nightLevel), night) else lerp(.52f + .48f * level, 1f, e) * lerp(lerp(.72f, 1f, unit((s.near - .74f) / .26f)), 1f, e) * lerp(1f, lerp(.45f, 1f, look.nightLevel), night)
         var a = shown * (1 - soft(o.push)); var tilt = s.pitch; var x = o.x; var y = o.y; var bodyA = o.body
@@ -286,22 +292,41 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         c.save(); c.translate(x, y); c.scale(flip * size, size); c.rotate(spin); art.draw(c, k, s.t, lerp(above, 58f, e) + spin, a, bodyA, pic); c.restore()
     }
 
+    /** Forest names are made to fit between two trees, so that you can read them whenever somebody stops there. */
+    private fun label(o: One, wood: Boolean) {
+        fun cut(t: String, most: Float) = TextUtils.ellipsize(t, small, most * K, TextUtils.TruncateAt.END).toString()
+        val all = o.mail.name.trim(); o.rest = ""; o.point = if (wood) 17f else 19f; small.textSize = o.point * K; o.name = cut(all, 210f)
+        if (wood) {
+            val at = all.indices.filter { all[it] == ' ' }.minByOrNull { abs(it - all.length / 2) }
+            if (at != null && small.measureText(all) > GAP * K) { o.name = cut(all.take(at), 100f); o.rest = cut(all.drop(at + 1), 100f) } else o.name = cut(all, 100f)
+            o.point = (o.point * min(1f, GAP * K / max(1f, max(small.measureText(o.name), small.measureText(o.rest))))).coerceAtLeast(12.5f); small.textSize = o.point * K
+        }
+        o.half = max(small.measureText(o.name), small.measureText(o.rest)) / 2 / K
+    }
+
     private fun tag(c: Canvas, o: One, level: Float, open: Float, hue: Int, dt: Float, shown: Float) {
-        val s = o.swim; small.textSize = 19 * K
-        if (o.named !== o.mail) { o.named = o.mail; o.name = TextUtils.ellipsize(o.mail.name, small, 210 * K, TextUtils.TruncateAt.END).toString(); o.half = small.measureText(o.name) / 2 / K }
+        val s = o.swim; val wood = o.kind.habitat == Habitat.WOOD
+        if (o.named !== o.mail) { o.named = o.mail; label(o, wood) }
+        small.textSize = o.point * K
         // While one is off the edge its name waits there, so you never miss that somebody's written.
-        val x = o.x.coerceIn(o.half + 14, max(o.half + 14, wide - o.half - 14)); val y = (o.y + o.kind.tag * lerp(1f, s.near, .6f) + 6).coerceIn(22f, TALL - 10)
+        // In the forest it stays with the eyes instead, and goes behind the same trees.
+        val x = if (wood) o.x else o.x.coerceIn(o.half + 14, max(o.half + 14, wide - o.half - 14)); val under = (o.y + o.kind.tag * lerp(1f, s.near, .6f) + 6).coerceIn(22f, TALL - 10)
+        // A second line would be lost in the bushes, so then it goes above the eyes.
+        val y = if (o.rest.isNotEmpty() && under > 318) o.y - 25 - o.point * 1.02f else under
         if (o.tagX.isNaN() || abs(x - o.tagX) > wide * .12f && !o.held) o.tag = 0f
         o.tagX = x; o.tag = min(1f, o.tag + dt / 1.2f)
         var a = (.72f + .28f * level) * (1 - unit(open * 2.4f)) * (1 - unit(o.out * 2.5f)) * o.tag * shown * lerp(1f, lerp(.4f, 1f, look.nightLevel), night)
         if (look.nightShow == "nothing") a *= 1 - night
         if (a < .01f) return
-        small.color = blend(if (look.matching) hue else o.kind.ink, hue, night); small.alpha = (a * 255).toInt(); c.drawText(o.name, x * K, y * K, small)
+        small.color = blend(if (look.matching) hue else o.kind.ink, hue, night); small.alpha = (a * 255).toInt(); c.save(); c.scale(1 / K, 1 / K); c.drawText(o.name, x * K, y * K, small); if (o.rest.isNotEmpty()) c.drawText(o.rest, x * K, (y + o.point * 1.02f) * K, small); c.restore()
     }
 
     /** It's a new minute. */
     private fun tell(stamp: Long, gently: Boolean) {
-        minute = stamp; val now = Date(); val t = DateFormat.format(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm", now).toString()
+        // The bright side of the black hole changes over from day to day, but only while nobody's looking.
+        if (minute < 0 || lit < .01f) side = Roam.flipped(stamp)
+        minute = stamp; val moved = trees(); for (o in ones) o.swim.trees = moved
+        val now = Date(); val t = DateFormat.format(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm", now).toString()
         if (t != text) { before = text; text = t; change = if (gently && before.length == t.length) 0f else 1f }
         today = DateFormat.format(DateFormat.getBestDateTimePattern(resources.configuration.locales[0], "EEEEdMMMM"), now).toString()
     }
@@ -312,6 +337,8 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
             // The numbers light up one after another, and any new light passes over them in turn.
             val on = soft(lit * 2.1f - i * .2f); val where = if (sweepWay > 0) i / (n - 1f) else 1 - i / (n - 1f); val shine = if (sweep < 1.4f) exp(-((where - sweep) / .20f).let { it * it }) * (1 - open) else 0f
             tintGlass(hue, shine); val a = min(1f, k + shine * .5f) * on * 255
+            // The numbers let some light through, so whatever's behind them has to go first.
+            if (solid) { val e = if (change < 1 && i < before.length && before[i] != ch) soft(change) else 1f; cover.alpha = (on * 255 * e).toInt(); numbers.draw(c, w, ch, at, line + (1 - e) * size * .10f, size, cover); if (e < 1) { cover.alpha = (on * 255 * (1 - e)).toInt(); numbers.draw(c, w, before[i], at, line - e * size * .10f, size, cover) } }
             if (change < 1 && i < before.length && before[i] != ch) { val e = soft(change); glass.alpha = (a * (1 - e)).toInt(); numbers.draw(c, w, before[i], at, line - e * size * .10f, size, glass); glass.alpha = (a * e).toInt(); numbers.draw(c, w, ch, at, line + (1 - e) * size * .10f, size, glass) }
             else { glass.alpha = a.toInt(); numbers.draw(c, w, ch, at, line, size, glass) }
             at += numbers.step(w, ch) * size
@@ -395,6 +422,8 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
 
     companion object {
         const val MOST = 8
+        /** How wide a name can be and still fit between two trees. */
+        private const val GAP = 62f
         private const val MOONLIGHT = 0xFFC4DAF2.toInt(); private const val PLAIN = 0xFFD6E2EC.toInt()
         private val SIZES = floatArrayOf(32f, 27f, 23f, 20f); private val LUM = floatArrayOf(.36f, .42f, .22f)
         /** How long each takes to go, in seconds, in the order that they're listed. */

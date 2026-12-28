@@ -68,13 +68,29 @@ fun squeeze(t: Float) = ((sin(t * 1.3f) + 1) / 2).pow(1.6f)
 const val JET = 5.4f
 fun jet(t: Float): Float { val c = (t / JET).mod(1f); return if (c < .1f) c / .1f else unit(1 - (c - .1f) / .55f).pow(1.5f) }
 
+/**
+ * Keeps every light on the move, so that no part of the screen wears out before the rest. It goes from side to side and up
+ * and down at two paces that don't divide into each other, so it takes days to come back to the same place. It spends as
+ * long in the middle as at the ends, and it never goes far enough in a minute for you to see it.
+ */
+object Roam {
+    private const val ACROSS = 101L; private const val DOWN = 67L
+    private fun there(minute: Long, of: Long) = 4 * abs(minute.mod(of) / of.toFloat() - .5f) - 1
+    /** From -1 to 1. */
+    fun x(minute: Long) = there(minute, ACROSS)
+    fun y(minute: Long) = there(minute, DOWN)
+    /** Which way round to hang a picture that's always brighter on one side. It changes from one day to the next. */
+    fun flipped(minute: Long) = (minute / 1440).mod(2L) == 1L
+}
+
 /** The gaps between the trees, which are where animals stop to look at you. */
 object Trees {
     // Measured from the middle of the screen, between the trunks that were painted in front of each of the two rows of animals.
     private val near = floatArrayOf(-349f, -233f, -99f, 12f, 157f, 267f, 378f); private val far = floatArrayOf(-340f, -227f, -95f, 5f, 158f)
-    fun gaps(wide: Float, behind: Boolean) = (if (behind) far else near).map { it + wide / 2 }.filter { it in 40f..wide - 40 }
+    /** [moved] is how far the trees themselves have gone. */
+    fun gaps(wide: Float, behind: Boolean, moved: Float = 0f) = (if (behind) far else near).map { it + wide / 2 + moved }.filter { it in 40f..wide - 40 }
     /** Which gap this is in the middle of, or -1. */
-    fun gap(x: Float, wide: Float, behind: Boolean): Int { val g = if (behind) far else near; for (i in g.indices) if (abs(g[i] + wide / 2 - x) < 4 && x > 40 && x < wide - 40) return i; return -1 }
+    fun gap(x: Float, wide: Float, behind: Boolean, moved: Float = 0f): Int { val g = if (behind) far else near; for (i in g.indices) if (abs(g[i] + wide / 2 + moved - x) < 4 && x > 40 && x < wide - 40) return i; return -1 }
 }
 
 /**
@@ -98,6 +114,8 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
     private val phase = rnd.nextFloat() * TAU
 
     // Only for the forest
+    /** How far the trees have moved. Whoever's among them goes along. */
+    var trees = 0f; set(v) { if (kind.habitat == Habitat.WOOD) x += v - field; field = v }
     /** How far shut its eyes are, where they're looking (-1 to 1 each way), and how wide its pupils are. */
     var shut = 0f; private set
     var lookX = 0f; private set
@@ -138,9 +156,9 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
 
     /** Picks a gap where there's nobody else, near [share] of the way across if that matters. */
     private fun perch(others: List<Swimmer>, share: Float = -1f) {
-        val was = x; val gaps = Trees.gaps(wide, kind.behind)
+        val was = x; val gaps = Trees.gaps(wide, kind.behind, trees)
         x = gaps.filter { share >= 0 || abs(it - was) > 60 }.minBy { at -> others.sumOf { (if (it === this || abs(it.x - at) > 62) 0 else if (it.kind.behind == kind.behind) 5000 else 1000).toInt() } + (if (share >= 0) abs(at - share * wide) else rnd.nextFloat() * 400) }
-        y = path; last = Trees.gap(x, wide, kind.behind); left = (if (kind == Kind.OTHER) 34 else 22) + rnd.nextFloat() * 26
+        y = path; last = Trees.gap(x, wide, kind.behind, trees); left = (if (kind == Kind.OTHER) 34 else 22) + rnd.nextFloat() * 26
     }
 
     /** True once there's nothing of it left on the screen. */
@@ -177,7 +195,7 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
         staring -= dt; dash = max(0f, dash - dt)
         val walk = when (kind) { Kind.FOX -> 20f; Kind.WOLF -> 15f; Kind.LYNX -> 12f; else -> 8f }
         // They only stop where there's nothing in the way, and not where somebody else already has.
-        val at = Trees.gap(x + dir * pace * .3f, wide, kind.behind)
+        val at = Trees.gap(x + dir * pace * .3f, wide, kind.behind, trees)
         if (at >= 0 && at != last) { last = at; if (rnd.nextFloat() < .8f && others.none { it !== this && it.kind.behind == kind.behind && abs(it.x - x) < 50 }) { staring = (if (kind == Kind.STAG) 6 else 3) + rnd.nextFloat() * 6; watchful = true } }
         // A lynx creeps, then all at once it doesn't.
         if (watchful && staring < 0) { watchful = false; if (kind == Kind.LYNX && rnd.nextFloat() < .5f) dash = .8f }
