@@ -1,16 +1,19 @@
 //! Pictures of every screen, for looking at when there's no laptop to hand. They're drawn by the same code as the real thing.
 
+use crate::edit::Edit;
+use crate::face::{Battery, Charge, Style};
 use crate::gpu::Gpu;
-use crate::look::{Dim, Look, NightShow};
+use crate::look::{Dim, Ink, Look, NightShow, Pulse, Turn};
 use crate::mail::{samples, Mail};
-use crate::panel::{Facts, Panel};
-use crate::swim::World;
+use crate::page::Facts;
+use crate::panel::Panel;
+use crate::swim::{Habitat, World};
 use crate::view::{Now, View};
 use std::path::Path;
 use windows::core::Result;
 
 struct Shot {
-    name: &'static str,
+    name: String,
     look: Look,
     people: usize,
     seconds: f64,
@@ -18,49 +21,122 @@ struct Shot {
     /// Who's being read, from 1, or nobody.
     read: i32,
     panel: Option<f32>,
+    /// Which tab of the words for changing it is open.
+    edit: Option<usize>,
     minute: f64,
+    clock: (i32, i32),
+    /// How long after the minute changed.
+    turned: Option<f64>,
+    /// Touched here, and how long ago.
+    touch: Option<(f32, f32, f64)>,
+    visitor: Option<f64>,
 }
 
-pub fn take(folder: &Path, w: u32, h: u32) -> Result<()> {
+/// Every screen there is. [only] picks those with that in their names.
+fn list(only: Option<&str>) -> Vec<Shot> {
     let mut all = vec![];
-    let mut add = |name, world, people, change: &dyn Fn(&mut Shot)| {
-        let mut s = Shot { name, look: Look { world, screen: 100, ..Look::default() }, people, seconds: 24., dark: false, read: 0, panel: None, minute: 29_700_000. + 37. };
+    let mut add = |name: String, world, people, change: &dyn Fn(&mut Shot)| {
+        #[rustfmt::skip]
+        let mut s = Shot {
+            name, look: Look { world, screen: 100, ..Look::default() }, people, seconds: 24., dark: false, read: 0, panel: None, edit: None, minute: 29_700_000. + 37., clock: (22, 41), turned: None,
+            touch: None, visitor: None,
+        };
         change(&mut s);
-        all.push(s);
+        if only.is_none_or(|o| s.name.contains(o)) {
+            all.push(s);
+        }
     };
-    add("ocean", World::Ocean, 4, &|_| {});
-    add("ocean-clock-only", World::Ocean, 0, &|s| s.look.date = true);
-    add("ocean-six", World::Ocean, 6, &|s| s.seconds = 70.);
-    add("ocean-reading", World::Ocean, 3, &|s| s.read = 2);
-    add("ocean-settings", World::Ocean, 3, &|s| s.panel = Some(0.));
-    add("ocean-behind", World::Ocean, 6, &|s| s.seconds = 48.);
-    add("deep", World::Deep, 6, &|_| {});
-    add("orbit", World::Orbit, 5, &|_| {});
-    add("hole", World::Hole, 5, &|_| {});
-    add("hole-reading", World::Hole, 3, &|s| s.read = 1);
-    add("forest", World::Forest, 6, &|s| s.seconds = 9.);
-    add("forest-clock-only", World::Forest, 0, &|_| {});
-    add("forest-reading", World::Forest, 4, &|s| s.read = 1);
-    add("forest-dim", World::Forest, 5, &|s| {
-        s.dark = true;
+    for w in World::ALL {
+        let id = w.scene().id;
+        let storm = w.scene().habitat == Habitat::Storm;
+        add(id.into(), w, if storm { 3 } else { w.room().min(6) }, &|s| s.seconds = if w == World::Forest { 9. } else { 40. });
+        add(format!("{id}-clock-only"), w, 0, &|_| {});
+        add(format!("{id}-reading"), w, 3, &|s| s.read = 1);
+        add(format!("{id}-dim"), w, 4, &|s| {
+            s.dark = true;
+            s.look.dim = Dim::Always;
+        });
+        for n in 1..=if w.scene().habitat.wild() || w == World::Great { w.room().min(6) as i32 } else { 0 } {
+            add(format!("read-{id}-{n}"), w, 6, &|s| s.read = n);
+        }
+    }
+    // The big ones by daylight, so to speak: each is caught just after its lightning.
+    for w in [World::Clouds, World::Gale] {
+        for n in 0..4 {
+            add(format!("{}-lit-{n}", w.scene().id), w, 6, &|s| {
+                s.seconds = 12.;
+                s.touch = Some((300. + n as f32 * 130., 200., 0.9));
+            });
+        }
+    }
+    for (i, style) in Style::ALL.iter().enumerate() {
+        let w = [World::Ocean, World::Deep, World::Koi, World::Moths][i % 4];
+        add(format!("style-{}", style.id()), w, 2, &|s| {
+            s.look.set_own(|o| o.style = *style);
+            s.look.date = i % 3 == 0;
+        });
+    }
+    for (i, b) in Battery::ALL.iter().enumerate() {
+        let style = [Style::Glass, Style::Stacked, Style::Orbits, Style::Serif][i % 4];
+        add(format!("battery-{}", b.id()), World::Deep, 1, &|s| s.look.set_own(|o| (o.battery, o.style) = (*b, if *b == Battery::Colon { Style::Glass } else { style })));
+    }
+    for (turn, id) in [(Turn::Roll, "roll"), (Turn::Fade, "fade"), (Turn::Sink, "sink"), (Turn::Dust, "dust")] {
+        for style in [Style::Glass, Style::Serif] {
+            add(format!("turn-{id}-{}", style.id()), World::Deep, 0, &|s| {
+                s.look.turn = turn;
+                s.look.set_own(|o| o.style = style);
+                s.turned = Some(if turn == Turn::Dust { 0.55 } else { 0.25 });
+            });
+        }
+    }
+    for tab in 0..8 {
+        let w = [World::Forest, World::Ocean, World::Deep, World::Hole, World::Moths, World::Koi, World::Orbit, World::Gale][tab];
+        add(format!("edit-{tab}"), w, 3, &|s| {
+            s.edit = Some(tab);
+            s.look.set_own(|o| o.x = if tab == 1 { 60 } else { 0 });
+            if tab == 7 {
+                s.look.keep(None);
+                s.look.date = true;
+                s.look.keep(None);
+            }
+        });
+    }
+    add("edit-dim".into(), World::Ocean, 3, &|s| {
+        (s.edit, s.dark) = (Some(3), true);
         s.look.dim = Dim::Always;
     });
-    add("ocean-dim", World::Ocean, 4, &|s| {
+    add("setup".into(), World::Ocean, 3, &|s| s.panel = Some(0.));
+    add("setup-lower".into(), World::Koi, 3, &|s| s.panel = Some(700.));
+    add("matching".into(), World::Moths, 5, &|s| {
+        (s.look.matching, s.look.name_ink) = (true, Ink::Clock);
+        s.look.set_colours(vec![0xFF5FB0]);
+        s.look.pulse = Pulse::Off;
+    });
+    add("names-only".into(), World::Ocean, 4, &|s| {
         s.dark = true;
         s.look.dim = Dim::Always;
         s.look.night_show = NightShow::Names;
     });
-    add("forest-settings", World::Forest, 4, &|s| s.panel = Some(900.));
-    add("deep-moved", World::Deep, 3, &|s| s.minute += 96.);
+    add("orbit-noon".into(), World::Orbit, 2, &|s| s.clock = (12, 34));
+    add("deep-moved".into(), World::Deep, 3, &|s| s.minute += 96.);
+    add("koi-touched".into(), World::Koi, 4, &|s| s.touch = Some((500., 300., 1.1)));
+    add("ocean-touched".into(), World::Ocean, 3, &|s| s.touch = Some((300., 480., 0.5)));
+    add("ocean-visitor".into(), World::Ocean, 0, &|s| s.visitor = Some(34.));
+    all
+}
 
+pub fn take(folder: &Path, w: u32, h: u32, only: Option<&str>) -> Result<()> {
     let mut g = Gpu::new(|| {})?;
     g.patient = true;
     g.canvas(w, h)?;
     let dots = h as f32 / 900.;
-    for s in all {
-        let (mut v, mut p) = (View::new(s.look), Panel::default());
+    let size = (w as f32, h as f32);
+    let mut notes = vec![];
+    for s in list(only) {
+        let (mut v, mut p, mut e) = (View::new(s.look), Panel::default(), Edit::default());
         v.dark = s.dark;
         v.seed = 7;
+        v.power(Some(Charge { level: 0.63, charging: true, minutes: Some(48), held: false }));
         let people: Vec<Mail> = samples().into_iter().take(s.people).collect();
         v.set_mail(people);
         if s.panel.is_some() {
@@ -69,35 +145,58 @@ pub fn take(folder: &Path, w: u32, h: u32) -> Result<()> {
         v.resize(p.room(w as f32, dots), h as f32);
         g.gain = v.look.screen as f32 / 100.;
         let facts = Facts { lux: Some(140.), version: env!("VIGIL_VERSION").into(), ..Facts::default() };
-        let clock = Now { minute: s.minute, text: "22:41".into(), date: "Monday 28 December".into() };
+        let (hour, past) = s.clock;
+        let now = |past| Now { minute: s.minute, hour, past, day: true, date: "Monday 28 December".into() };
+        let mut clock = now(past);
         // Most of it needn't really be drawn, only lived through.
-        let mut nobody = crate::paper::Nothing::default();
         let (mut t, step) = (100., 0.05);
         let end = t + s.seconds;
         while t < end {
-            v.draw(&mut nobody, t, &clock);
-            nobody = Default::default();
+            v.draw(&mut crate::paper::Nothing::default(), t, &clock);
             t += step;
         }
-        if s.read > 0 {
-            for _ in 0..s.read {
-                v.turn_page(1, t);
-            }
+        if let Some(tab) = s.edit {
+            e.show(0.);
+            e.go(tab);
+            v.edit(true, t);
+        }
+        for _ in 0..s.read {
+            v.turn_page(1, t);
+        }
+        if s.visitor.is_some() {
+            v.pass_by();
         }
         v.forget_words();
-        for i in 0..60 {
-            t += step;
+        // Long enough for its pictures to load, and for whatever's being shown to happen.
+        let more = s.visitor.unwrap_or(3.);
+        let end = t + more;
+        let mut first = true;
+        while t < end {
+            let was = t;
+            t += if more > 10. { 0.1 } else { step };
+            let happens = |ago: f64| was <= end - ago && t > end - ago;
+            if s.turned.is_some_and(happens) {
+                clock = now(past + 1);
+            }
+            if let Some((x, y, _)) = s.touch.filter(|q| happens(q.2)) {
+                let (x, y) = (x * v.k, y * v.k);
+                v.press(x, y, t);
+                v.forget();
+            }
             g.begin(v.k)?;
             v.draw(&mut g, t, &clock);
-            p.draw(&mut g, (w as f32, h as f32), dots, v.k, &v.look, &facts, s.dark as i32 as f32 * 0.9, step as f32);
-            if let (0, Some(by)) = (i, s.panel) {
-                p.wheel(by, t);
+            let night = s.dark as i32 as f32 * 0.9;
+            e.draw(&mut g, size, dots, v.k, &v.look, &facts, night, step as f32);
+            p.draw(&mut g, size, dots, v.k, &v.look, &facts, night, step as f32);
+            if let (true, Some(by)) = (std::mem::take(&mut first), s.panel) {
+                p.hands.wheel(by, t);
             }
         }
         save(&folder.join(format!("{}.bmp", s.name)), w, h, &g.copy()?);
+        notes.push(format!("{} {:.0} MB", s.name, g.weight()));
     }
     let face = g.typeface();
-    std::fs::write(folder.join("graphics.txt"), format!("{}, {:.0} MB of pictures at the end\r\ntypeface {}\r\n", g.name, g.weight(), face)).ok();
+    std::fs::write(folder.join("graphics.txt"), format!("{}\r\ntypeface {}\r\n{}\r\n", g.name, face, notes.join("\r\n"))).ok();
     Ok(())
 }
 

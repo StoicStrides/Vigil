@@ -97,8 +97,11 @@ impl Battery {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Charge {
     pub level: f32,
+    /// Whether it's plugged in.
     pub charging: bool,
     pub minutes: Option<i32>,
+    /// Plugged in but not filling up, as when the laptop stops at 80% to look after its battery.
+    pub held: bool,
 }
 impl Charge {
     pub fn percent(self) -> i32 {
@@ -109,6 +112,7 @@ impl Charge {
         match self.minutes {
             _ if !self.charging => format!("{p}% left"),
             _ if p >= 100 => "full".into(),
+            _ if self.held => format!("plugged in, {p}%"),
             None => format!("charging, {p}%"),
             Some(m) if m < 2 => "nearly full".into(),
             Some(m) if m < 60 => format!("full in {m} minutes"),
@@ -536,7 +540,7 @@ mod tests {
         assert_eq!(["o'clock", "oh five", "thirty"].map(String::from), [say_minute(0), say_minute(5), say_minute(30)]);
         assert_eq!(["XLII", "LIX", "XII", "IX"].map(String::from), [roman(42), roman(59), roman(12), roman(9)]);
         assert!((0..60).all(|m| !say_minute(m).is_empty() && !roman(m).is_empty()));
-        let c = |level, charging, minutes| Charge { level, charging, minutes }.words();
+        let c = |level, charging, minutes| Charge { level, charging, minutes, held: false }.words();
         assert_eq!("full in 33 minutes", c(0.6, true, Some(33)));
         assert_eq!("full in 1 h 5 min", c(0.2, true, Some(65)));
         assert_eq!("41% left", c(0.41, false, None));
@@ -560,7 +564,7 @@ mod tests {
                 for level in [0., 0.03, 0.5, 1.] {
                     let mut c = Nothing::default();
                     let a = Around { x: 500., y: 312., z: 188., foot: style.foot(), wide: 1000., span: (0., 625.), roam: (1., -1.), t: 9. };
-                    battery(&mut c, &Place::HERE, *b, *style, Charge { level, charging: true, minutes: Some(20) }, &a, Rgb::WHITE);
+                    battery(&mut c, &Place::HERE, *b, *style, Charge { level, charging: true, minutes: Some(20), held: false }, &a, Rgb::WHITE);
                     let nothing = matches!(b, Battery::Off | Battery::Fill | Battery::Scene | Battery::Colon);
                     assert_eq!(nothing, c.drawn == 0, "{b:?}");
                 }

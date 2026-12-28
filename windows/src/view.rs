@@ -2429,7 +2429,7 @@ mod tests {
             for style in Style::ALL {
                 for battery in Battery::ALL {
                     let mut t = Test::new(world, 1);
-                    t.v.power(Some(Charge { level: 0.63, charging: true, minutes: Some(50) }));
+                    t.v.power(Some(Charge { level: 0.63, charging: true, minutes: Some(50), held: false }));
                     t.change(|l| {
                         l.set_own(|o| (o.style, o.battery) = (*style, *battery));
                         l.seconds = true;
@@ -2601,10 +2601,10 @@ mod tests {
     fn being_plugged_in_shows_and_then_its_over() {
         let mut t = Test::new(World::Deep, 0);
         t.change(|l| l.set_own(|o| o.battery = Battery::Line));
-        t.v.power(Some(Charge { level: 0.4, charging: false, minutes: None }));
+        t.v.power(Some(Charge { level: 0.4, charging: false, minutes: None, held: false }));
         t.run(70.);
         assert_eq!(0, t.pace.fps);
-        t.v.power(Some(Charge { level: 0.4, charging: true, minutes: Some(80) }));
+        t.v.power(Some(Charge { level: 0.4, charging: true, minutes: Some(80), held: false }));
         t.frame();
         assert_eq!(120, t.pace.fps);
         t.run(8.);

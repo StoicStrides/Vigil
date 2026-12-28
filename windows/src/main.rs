@@ -5,7 +5,7 @@
 //!     Vigil.exe --demo                 opens it with examples
 //!     Vigil.exe --check FILE SECONDS   runs for a while, then writes down how it went
 //!     Vigil.exe --goodbye              takes away its settings, for the uninstaller
-//!     Vigil.exe --shots FOLDER [WIDE HIGH]  saves a picture of every screen
+//!     Vigil.exe --shots FOLDER [WIDE HIGH] [--only NAME]  saves a picture of every screen, or of some
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
@@ -17,7 +17,7 @@ fn main() {
     if let Some(folder) = after("--shots", 1) {
         let size = |n, or| after("--shots", n).and_then(|v| v.parse().ok()).unwrap_or(or);
         let folder = std::path::PathBuf::from(folder);
-        if let Err(e) = shots::take(&folder, size(2, 2880), size(3, 1800)) {
+        if let Err(e) = shots::take(&folder, size(2, 2880), size(3, 1800), after("--only", 1).as_deref()) {
             let _ = std::fs::write(folder.join("failed.txt"), format!("{e:?}"));
             std::process::exit(1);
         }

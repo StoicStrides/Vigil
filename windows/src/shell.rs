@@ -196,15 +196,10 @@ fn charge() -> Option<Charge> {
     let mut b = SYSTEM_BATTERY_STATE::default();
     let r = unsafe { CallNtPowerInformation(SystemBatteryState, None, 0, Some(&mut b as *mut _ as _), size_of::<SYSTEM_BATTERY_STATE>() as u32) };
     let rate = b.Rate as i32;
-    let minutes = if !charging {
-        // Windows works this out itself, once it has been on battery for a while.
-        (s.BatteryLifeTime != u32::MAX).then_some(s.BatteryLifeTime as i32 / 60)
-    } else if r.is_ok() && b.Charging && rate > 0 && rate < 1_000_000 && b.MaxCapacity > b.RemainingCapacity {
-        Some(((b.MaxCapacity - b.RemainingCapacity) as i64 * 60 / rate as i64) as i32)
-    } else {
-        None
-    };
-    Some(Charge { level: s.BatteryLifePercent as f32 / 100., charging, minutes: minutes.filter(|m| (1..=24 * 60).contains(m)) })
+    let known = r.is_ok() && b.BatteryPresent;
+    let filling = charging && known && b.Charging && rate > 0 && rate < 1_000_000 && b.MaxCapacity > b.RemainingCapacity;
+    let minutes = filling.then(|| ((b.MaxCapacity - b.RemainingCapacity) as i64 * 60 / rate as i64) as i32).filter(|m| *m <= 24 * 60);
+    Some(Charge { level: s.BatteryLifePercent as f32 / 100., charging, minutes, held: charging && known && !b.Charging })
 }
 
 /// Where the settings are kept. It's outside the folder that the program's in, so a new version finds them again.

@@ -152,6 +152,11 @@ impl Edit {
         // It opens where it was left.
         *self = Edit { open: true, out: self.out, tab: self.tab, luck: Luck::new(now.to_bits()), hands: Hands::new(now), ..Edit::default() };
     }
+    pub fn go(&mut self, tab: usize) {
+        self.tab = tab;
+        self.hands.scroll = 0.;
+        self.hands.focus = None;
+    }
     /// Whether a finger here is for these words, rather than for the clock.
     pub fn covers(&self, x: f32, y: f32) -> bool {
         self.open && (y / self.hands.dots > self.top + VEIL * 0.6 || self.hands.find(x, y).is_some())
@@ -226,9 +231,7 @@ impl Edit {
         match t? {
             Then::Do(d) => Some(d),
             Then::Go(Go::Tab(i)) => {
-                self.tab = i;
-                self.hands.scroll = 0.;
-                self.hands.focus = None;
+                self.go(i);
                 None
             }
             Then::Go(Go::Surprise) => Some(self.surprise(look)),
