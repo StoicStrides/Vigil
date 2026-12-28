@@ -51,7 +51,7 @@ jobs:
           Get-Content shots/*.txt
           if ($p.ExitCode) { throw "It couldn't: $($p.ExitCode)" }
           Add-Type -AssemblyName System.Drawing
-          foreach ($f in Get-ChildItem shots/*.bmp) { $b = [System.Drawing.Image]::FromFile($f.FullName); $b.Save($f.FullName -replace 'bmp$', 'png'); $b.Dispose(); Remove-Item $f }
+          foreach ($f in Get-ChildItem shots/*.bmp) { $b = [System.Drawing.Image]::FromFile($f.FullName); $b.Save(($f.FullName -replace 'bmp$', 'png'), [System.Drawing.Imaging.ImageFormat]::Png); $b.Dispose(); Remove-Item $f }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "shots-${{ matrix.name }}", path: windows/shots, if-no-files-found: ignore }
