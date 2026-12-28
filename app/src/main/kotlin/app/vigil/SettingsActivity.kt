@@ -96,6 +96,11 @@ class SettingsActivity : Activity(), SensorEventListener {
         head("Scene")
         scenes()
 
+        if (store.world == World.FOREST) {
+            slide("Moonlight", 15, 100, store.moon, "%") { store.moon = it }
+            choose("Light from their eyes", listOf("own" to "Their colour", "plain" to "Plain"), store.eyeLight) { store.eyeLight = it }
+        }
+
         head("Clock")
         choose("Pulse", listOf("always" to "Always", "arrive" to "On arrival", "off" to "Off"), store.pulse) { store.pulse = it; build() }
         if (store.pulse == "off") colours("Colour", Store.palette(store.world), { listOf(store.colours.last()) }) { c -> store.colours = store.colours - c + c }

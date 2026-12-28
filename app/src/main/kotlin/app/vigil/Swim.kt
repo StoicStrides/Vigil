@@ -25,14 +25,14 @@ enum class World(val label: String, val habitat: Habitat, val colours: List<Int>
     DEEP("Deep space", Habitat.SPACE, listOf(0xFFFF9A5C.toInt(), 0xFFC66BFF.toInt(), 0xFF6F92FF.toInt()), listOf(304f, 258f, 62f, 158f), 150f to 172f),
     ORBIT("Planetrise", Habitat.SPACE, listOf(0xFFFFAE5C.toInt(), 0xFF4FA8FF.toInt()), listOf(240f, 58f, 140f), 146f to 172f),
     HOLE("Event horizon", Habitat.SPACE, listOf(0xFFB185FF.toInt(), 0xFFFF6F4A.toInt(), 0xFFFFA94F.toInt()), listOf(338f, 62f, 200f), 152f to 78f),
-    FOREST("Forest", Habitat.WOOD, listOf(0xFFFFB054.toInt(), 0xFF8FD66A.toInt(), 0xFFBFD3E6.toInt()), listOf(306f, 264f, 234f), 146f to 172f);
+    FOREST("Forest", Habitat.WOOD, listOf(0xFFFFB054.toInt(), 0xFF8FD66A.toInt(), 0xFFBFD3E6.toInt()), listOf(300f), 140f to 150f);
 
     val id get() = name.lowercase()
     val kinds get() = Kind.entries.filter { it.habitat == habitat }
 }
 
-/** [back], [front], [up] and [down] are how far each drawing reaches from its middle, facing right. [turns] is whether it faces the way it's going. */
-enum class Kind(val habitat: Habitat, val label: String, val back: Float, val front: Float, val up: Float, val down: Float, val size: Float, val tag: Float, val ink: Int, val turns: Boolean = true) {
+/** [back], [front], [up] and [down] are how far each drawing reaches from its middle, facing right. [turns] is whether it faces the way it's going, and [eyes] is how high an animal's eyes are. */
+enum class Kind(val habitat: Habitat, val label: String, val back: Float, val front: Float, val up: Float, val down: Float, val size: Float, val tag: Float, val ink: Int, val turns: Boolean = true, val eyes: Float = 0f) {
     JELLY(Habitat.SEA, "Jellyfish", 52f, 52f, 46f, 114f, .92f, -58f, 0xFFD6B2FF.toInt()),
     WHALE(Habitat.SEA, "Humpback whale", 140f, 118f, 30f, 64f, .95f, 62f, 0xFFB6DBFF.toInt()),
     ANGLER(Habitat.SEA, "Anglerfish", 100f, 97f, 77f, 58f, .8f, 60f, 0xFFFFCC5B.toInt()),
@@ -47,14 +47,18 @@ enum class Kind(val habitat: Habitat, val label: String, val back: Float, val fr
     COMET(Habitat.SPACE, "Comet", 236f, 14f, 26f, 66f, .66f, 36f, 0xFFBDF1FF.toInt()),
     GALAXY(Habitat.SPACE, "Far galaxy", 96f, 96f, 56f, 56f, .62f, 48f, 0xFFFFD5A6.toInt(), false),
 
-    FOX(Habitat.WOOD, "Fox", 44f, 44f, 24f, 24f, 1.04f, 34f, 0xFFFFA64A.toInt(), false),
-    OWL(Habitat.WOOD, "Eagle owl", 50f, 50f, 34f, 24f, .82f, 35f, 0xFFFFB02E.toInt(), false),
-    WOLF(Habitat.WOOD, "Wolf", 44f, 44f, 28f, 20f, 1.12f, 32f, 0xFFF6E08A.toInt(), false),
-    LYNX(Habitat.WOOD, "Lynx", 46f, 46f, 28f, 26f, 1.02f, 34f, 0xFFB8F07A.toInt(), false),
-    STAG(Habitat.WOOD, "Stag", 52f, 52f, 34f, 20f, 1.02f, 30f, 0xFF86F0DC.toInt(), false),
-    OTHER(Habitat.WOOD, "Something else", 38f, 38f, 18f, 18f, 1.02f, 30f, 0xFFD8ECFA.toInt(), false);
+    FOX(Habitat.WOOD, "Fox", 44f, 44f, 24f, 24f, .78f, 20f, 0xFFFFA64A.toInt(), false, 318f),
+    OWL(Habitat.WOOD, "Eagle owl", 50f, 50f, 34f, 24f, .58f, 21f, 0xFFFFB02E.toInt(), false, 322f),
+    WOLF(Habitat.WOOD, "Wolf", 44f, 44f, 28f, 20f, .80f, 20f, 0xFFF6E08A.toInt(), false, 290f),
+    LYNX(Habitat.WOOD, "Lynx", 46f, 46f, 28f, 26f, .74f, 20f, 0xFFB8F07A.toInt(), false, 306f),
+    STAG(Habitat.WOOD, "Stag", 52f, 52f, 34f, 20f, .53f, 20f, 0xFF86F0DC.toInt(), false, 268f),
+    OTHER(Habitat.WOOD, "Something else", 38f, 38f, 18f, 18f, .46f, 19f, 0xFFD8ECFA.toInt(), false, 262f);
 
     val id get() = name.lowercase()
+    /** Further back in the trees than the rest. */
+    val behind get() = eyes > 0 && eyes < 280
+    /** Never seen to walk. It shuts its eyes in one place and opens them in another. */
+    val still get() = name == "OWL" || name == "OTHER"
 }
 
 /** How tightly a jellyfish's bell is squeezed, from 0 to 1. */
@@ -64,12 +68,13 @@ fun squeeze(t: Float) = ((sin(t * 1.3f) + 1) / 2).pow(1.6f)
 const val JET = 5.4f
 fun jet(t: Float): Float { val c = (t / JET).mod(1f); return if (c < .1f) c / .1f else unit(1 - (c - .1f) / .55f).pow(1.5f) }
 
-/** The trees, which are as black as everything else. You only know they're there when something goes behind one. */
+/** The gaps between the trees, which are where animals stop to look at you. */
 object Trees {
-    /** Where each one is, as a share of the width, how wide it is, and how far it leans from bottom to top. */
-    val all = listOf(floatArrayOf(.07f, 19f, 9f), floatArrayOf(.205f, 11f, -7f), floatArrayOf(.36f, 27f, 5f), floatArrayOf(.545f, 13f, -10f), floatArrayOf(.70f, 23f, 8f), floatArrayOf(.945f, 25f, -8f))
-    fun middle(t: FloatArray, wide: Float, y: Float) = t[0] * wide + t[2] * (.5f - y / TALL)
-    fun hides(x: Float, y: Float, wide: Float, reach: Float) = all.any { abs(x - middle(it, wide, y)) < it[1] + reach }
+    // Measured from the middle of the screen, between the trunks that were painted in front of each of the two rows of animals.
+    private val near = floatArrayOf(-349f, -233f, -99f, 12f, 157f, 267f, 378f); private val far = floatArrayOf(-340f, -227f, -95f, 5f, 158f)
+    fun gaps(wide: Float, behind: Boolean) = (if (behind) far else near).map { it + wide / 2 }.filter { it in 40f..wide - 40 }
+    /** Which gap this is in the middle of, or -1. */
+    fun gap(x: Float, wide: Float, behind: Boolean): Int { val g = if (behind) far else near; for (i in g.indices) if (abs(g[i] + wide / 2 - x) < 4 && x > 40 && x < wide - 40) return i; return -1 }
 }
 
 /**
@@ -99,20 +104,17 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
     var lookY = 0f; private set
     var wideEyed = .4f; private set
     private var pace = 0f; private var staring = 0f; private var left = 0f; private var blinkIn = 1 + rnd.nextFloat() * 4; private var blink = -1f
-    private var toX = 0f; private var toY = 0f; private var lookIn = 0f; private var lean = 0f; private var toLean = 0f; private var hiding = 0f; private var caught = 0f; private var dash = 0f
+    private var toX = 0f; private var toY = 0f; private var lookIn = 0f; private var lean = 0f; private var toLean = 0f; private var hiding = 0f; private var caught = 0f; private var dash = 0f; private var last = -1; private var watchful = false
 
     /** Comes in from the edge, quickly at first so that you notice. */
-    fun arrive(others: List<Swimmer>) { choose(others); start(); hurry = 1f; if (kind == Kind.OWL) { shut = 1f; hiding = .3f } }
+    fun arrive(others: List<Swimmer>) { choose(others); start(); hurry = 1f; if (kind.still) { shut = 1f; hiding = .3f } }
 
     /** Already on its way across, for when the clock has only just opened. */
     fun scatter(others: List<Swimmer>, share: Float) {
         choose(others)
         if (kind == Kind.JELLY) { x = path; y = lerp(TALL - 60, 60f, share) } else { x = lerp(wide * .12f, wide * .88f, if (dir > 0) share else 1 - share); y = path }
-        if (kind == Kind.OWL) perch(others); clear(); move(0f)
+        if (kind.eyes > 0) perch(others, share); staring = 1 + rnd.nextFloat() * 4; move(0f)
     }
-
-    /** Nobody should have to start behind a tree. */
-    private fun clear() { if (kind.habitat == Habitat.WOOD) { var n = 0; while (n++ < 40 && Trees.hides(x, y, wide, kind.front * size * .8f)) x = (x + 12) .let { if (it > wide * .92f) wide * .1f else it } } }
 
     private fun choose(others: List<Swimmer>) {
         if (kind == Kind.JELLY) {
@@ -121,36 +123,37 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
             near = 1f; dir = if (path > wide / 2) -1 else 1; size = kind.size
             return
         }
-        val ways = when (kind) { Kind.OWL -> listOf(44f); Kind.STAG -> listOf(240f, 270f); Kind.OTHER -> listOf(196f, 120f); else -> world.paths }
+        val ways = when (kind) { Kind.FOX, Kind.OWL, Kind.WOLF, Kind.LYNX, Kind.STAG, Kind.OTHER -> listOf(kind.eyes); else -> world.paths }
         val i = ways.indices.minBy { i -> others.count { it !== this && it.kind != Kind.JELLY && abs(it.path - ways[i]) < 30 } * 6 + i * 2.4f + rnd.nextFloat() * 2 }
-        path = ways[i] + if (kind == Kind.OWL) 0f else rnd.nextFloat() * 14 - 7
+        path = ways[i] + if (kind.eyes > 0) rnd.nextFloat() * 6 - 3 else rnd.nextFloat() * 14 - 7
         near = if (world == World.HOLE) .74f else if (kind.habitat == Habitat.WOOD) 1f else when (i) { ways.size - 1 -> .74f; ways.size - 2 -> .86f; else -> 1f }
         size = kind.size * near
         if (laps == 0) dir = if (others.count { it.dir > 0 } > others.count { it.dir < 0 }) -1 else if (others.isEmpty() && rnd.nextBoolean()) -1 else 1
     }
 
     private fun start() {
-        when (kind) { Kind.JELLY -> { x = path; y = TALL + kind.up * size + 4 }; Kind.OWL -> { y = path; perch(emptyList()) }; else -> { x = if (dir > 0) -kind.front * size - 4 else wide + kind.front * size + 4; y = path } }
+        when (kind) { Kind.JELLY -> { x = path; y = TALL + kind.up * size + 4 }; Kind.OWL, Kind.OTHER -> { y = path; perch(emptyList()) }; else -> { last = -1; x = if (dir > 0) -kind.front * size - 4 else wide + kind.front * size + 4; y = path } }
         move(0f)
     }
 
-    /** An owl doesn't cross. It shuts its eyes on one branch and opens them on another. */
-    private fun perch(others: List<Swimmer>) {
-        val was = x; x = (0..30).map { wide * (.1f + .8f * rnd.nextFloat()) }.filter { !Trees.hides(it, 44f, wide, 34f) && abs(it - was) > wide * .2f }.minByOrNull { at -> others.count { it !== this && abs(it.x - at) < 110 && it.y < 130 } } ?: (wide * .28f)
-        path = 41f + rnd.nextFloat() * 7; y = path; left = 22 + rnd.nextFloat() * 26
+    /** Picks a gap where there's nobody else, near [share] of the way across if that matters. */
+    private fun perch(others: List<Swimmer>, share: Float = -1f) {
+        val was = x; val gaps = Trees.gaps(wide, kind.behind)
+        x = gaps.filter { share >= 0 || abs(it - was) > 60 }.minBy { at -> others.sumOf { (if (it === this || abs(it.x - at) > 62) 0 else if (it.kind.behind == kind.behind) 5000 else 1000).toInt() } + (if (share >= 0) abs(at - share * wide) else rnd.nextFloat() * 400) }
+        y = path; last = Trees.gap(x, wide, kind.behind); left = (if (kind == Kind.OTHER) 34 else 22) + rnd.nextFloat() * 26
     }
 
     /** True once there's nothing of it left on the screen. */
-    fun gone() = when (kind) { Kind.JELLY -> y < -kind.down * size - 4; Kind.OWL -> false; else -> if (dir > 0) x > wide + kind.back * size + 4 else x < -kind.back * size - 4 }
+    fun gone() = when (kind) { Kind.JELLY -> y < -kind.down * size - 4; Kind.OWL, Kind.OTHER -> false; else -> if (dir > 0) x > wide + kind.back * size + 4 else x < -kind.back * size - 4 }
 
     fun step(dt: Float, speed: Float, others: List<Swimmer>) {
         t += dt * lerp(1f, speed, .5f)
-        val inside = when (kind) { Kind.JELLY -> y < TALL - kind.down * size * .55f; Kind.OWL -> true; else -> if (dir > 0) x > kind.front * size * .8f + 12 else x < wide - kind.front * size * .8f - 12 }
+        val inside = when (kind) { Kind.JELLY -> y < TALL - kind.down * size * .55f; Kind.OWL, Kind.OTHER -> true; else -> if (dir > 0) x > kind.front * size * .8f + 12 else x < wide - kind.front * size * .8f - 12 }
         if (inside) hurry = max(0f, hurry - dt * .55f)
         if (kind.habitat == Habitat.WOOD) live(dt, others)
         move(dt * speed)
         // Even the slowest of them comes in briskly, so that you notice.
-        if (kind == Kind.JELLY) y -= dt * 42 * hurry else if (kind != Kind.OWL) x += dir * dt * 58 * hurry
+        if (kind == Kind.JELLY) y -= dt * 42 * hurry else if (!kind.still) x += dir * dt * 58 * hurry
         if (gone()) { laps++; choose(others); start() }
     }
 
@@ -166,16 +169,20 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
     /** How animals behave when they think you haven't seen them. */
     private fun live(dt: Float, others: List<Swimmer>) {
         eyes(dt)
-        if (kind == Kind.OWL) { left -= dt; if (left < 0) { if (hiding == 0f) hiding = .01f; }
-            if (hiding > 0) { hiding += dt; if (hiding > .8f && left < 0) { laps++; perch(others) }; if (hiding > 2.2f) hiding = 0f }; return }
-        if (kind == Kind.OTHER) return
-        staring -= dt; left -= dt
-        val walk = when (kind) { Kind.FOX -> 24f; Kind.WOLF -> 16f; Kind.LYNX -> 12f; else -> 8f }
-        val hidden = Trees.hides(x + dir * pace * .3f, y, wide, kind.front * size * .74f) || x < 50 || x > wide - 50
+        if (kind.still) {
+            left -= dt; if (left < 0 && hiding == 0f) hiding = .01f
+            if (hiding > 0) { hiding += dt; if (hiding > .8f && left < 0) { laps++; perch(others) }; if (hiding > 2.2f) hiding = 0f }
+            return
+        }
+        staring -= dt; dash = max(0f, dash - dt)
+        val walk = when (kind) { Kind.FOX -> 20f; Kind.WOLF -> 15f; Kind.LYNX -> 12f; else -> 8f }
+        // They only stop where there's nothing in the way, and not where somebody else already has.
+        val at = Trees.gap(x + dir * pace * .3f, wide, kind.behind)
+        if (at >= 0 && at != last) { last = at; if (rnd.nextFloat() < .8f && others.none { it !== this && it.kind.behind == kind.behind && abs(it.x - x) < 50 }) { staring = (if (kind == Kind.STAG) 6 else 3) + rnd.nextFloat() * 6; watchful = true } }
         // A lynx creeps, then all at once it doesn't.
-        dash = max(0f, dash - dt); val want = if (dash > 0) 58f else if (staring > 0 && !hidden) 0f else walk
-        pace += (want - pace) * min(1f, dt * if (dash > 0) 7f else 2.2f)
-        if (left < 0 && staring < 0) if (!hidden) { staring = (if (kind == Kind.STAG) 6 else 3) + rnd.nextFloat() * 6; left = staring + 3 + rnd.nextFloat() * 6; if (kind == Kind.LYNX && rnd.nextFloat() < .35f) { staring = 0f; dash = .8f } }
+        if (watchful && staring < 0) { watchful = false; if (kind == Kind.LYNX && rnd.nextFloat() < .5f) dash = .8f }
+        val want = if (dash > 0) 58f else if (staring > 0) 0f else walk
+        pace += (want - pace) * min(1f, dt * if (dash > 0) 7f else 3.3f)
     }
 
     private fun eyes(dt: Float) {
@@ -225,8 +232,7 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
             Kind.LYNX -> { forward = pace; y = path + 1.4f * sin(t * 2.6f) * unit(pace / 10) - 3 * unit((pace - 16) / 40); pitch = lean }
             Kind.STAG -> { forward = pace; y = path + 3 * sin(t * 1.9f) * unit(pace / 7) + 2 * sin(s * .4f); pitch = lean * .8f }
             Kind.OWL -> { y = path + .8f * sin(s * .8f); pitch = lean; return }
-            // It never seems to walk.
-            Kind.OTHER -> { forward = 4.2f; y = path + 6 * sin(s * TAU / 38); pitch = 4 * sin(s * TAU / 55) }
+            Kind.OTHER -> { y = path + 1.5f * sin(s * TAU / 38); pitch = 4 * sin(s * TAU / 55); return }
         }
         x += dir * forward * dt
     }

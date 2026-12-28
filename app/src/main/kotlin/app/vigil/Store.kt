@@ -11,6 +11,7 @@ class Look(s: Store) {
     val pulse = s.pulse; val colours = s.colours.toIntArray(); val darkest = s.darkest / 100f; val brightest = maxOf(s.darkest, s.brightest) / 100f; val steady = s.brightest / 100f; val breath = s.breath.toFloat()
     val weight = s.weight; val clockSize = s.clockSize / 100f; val date = s.date
     val moving = s.moving; val speed = s.speed / 100f; val matching = s.tint == "clock"; val frames = s.frames
+    val moon = s.moon / 100f; val eyeLight = s.eyeLight
     val namesOnly = s.namesOnly; val night = s.night; val nightColour = s.nightColour; val nightLevel = s.nightLevel / 100f; val nightShow = s.nightShow
 }
 
@@ -26,6 +27,9 @@ class Store private constructor(private val prefs: SharedPreferences) {
     var colours: List<Int>
         get() = prefs.getString("colours:" + scene, null)?.split(",")?.mapNotNull { it.toIntOrNull() }?.ifEmpty { null } ?: world.colours
         set(v) = prefs.edit().putString("colours:" + scene, v.joinToString(",")).apply()
+    /** In the forest: how strong the moon is, and what colour the light from their eyes is. */
+    var moon by number("moon", 50)
+    var eyeLight by text("eyeLight", "own")          // own, plain
     var darkest by number("darkest", 55)
     var brightest by number("brightest", 100)
     var breath by number("breath", 8)

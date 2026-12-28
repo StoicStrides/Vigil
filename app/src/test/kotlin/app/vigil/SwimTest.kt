@@ -4,7 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.random.Random
 
 class SwimTest {
@@ -12,7 +11,7 @@ class SwimTest {
     private fun world(k: Kind) = World.entries.first { it.habitat == k.habitat }
 
     @Test fun everyoneLeavesOneSideAndComesBackOnTheOther() {
-        for (kind in Kind.entries - Kind.OWL) {
+        for (kind in Kind.entries.filter { !it.still }) {
             val one = Swimmer(kind, world(kind), wide, Random(4)); one.arrive(emptyList())
             var before = one.x to one.y; val first = one.dir; var time = 0f; val crossings = mutableListOf<Float>(); var last = 0f; var fastest = 0f
             while (crossings.size < 3) {
@@ -48,18 +47,26 @@ class SwimTest {
     }
 
     @Test fun animalsStopWhereYouCanSeeThem() {
-        for (kind in World.FOREST.kinds - Kind.OTHER) for (seed in 1..6) {
-            val one = Swimmer(kind, World.FOREST, wide, Random(seed)); one.scatter(emptyList(), .5f); var still = 0; var unseen = 0; var blinks = 0; var was = 0f; var x = one.x
-            repeat(20 * 240) { one.step(.05f, 1f, listOf(one)); if (abs(one.x - x) < .03f) { still++; if (Trees.hides(one.x, one.y, wide, 8f)) unseen++ }; x = one.x; if (one.shut > .5f && was <= .5f) blinks++; was = one.shut }
-            if (seed == 1) println("$kind is still ${still / 48}% of the time, behind a tree for ${unseen * 100 / max(1, still)}% of that, and blinks $blinks times in 4 minutes")
-            assertTrue("$kind never stops to look", still > 200); assertTrue("$kind waits behind trees: $unseen of $still", unseen < still / 20); assertTrue("$kind blinks $blinks times in 4 minutes", blinks in 15..140)
+        for (kind in World.FOREST.kinds) for (seed in 1..6) {
+            val one = Swimmer(kind, World.FOREST, wide, Random(seed)); one.scatter(emptyList(), .5f); var still = 0; var unseen = 0; var blinks = 0; var was = 0f; var x = one.x; val seen = mutableSetOf<Int>(); val gaps = Trees.gaps(wide, kind.behind)
+            repeat(20 * 240) { one.step(.05f, 1f, listOf(one)); if (abs(one.x - x) < .02f) { still++; val g = gaps.minOf { abs(it - one.x) }; if (g > 9 && one.x > 0 && one.x < wide) unseen++; seen += one.x.toInt() / 20 }; x = one.x; if (one.shut > .5f && was <= .5f) blinks++; was = one.shut }
+            if (seed == 1) println("$kind is still ${still / 48}% of the time, in ${seen.size} places, and blinks $blinks times in 4 minutes")
+            assertTrue("$kind never stops to look", still > 400); assertTrue("$kind stops behind trees: $unseen of $still", unseen < still / 20); assertTrue("$kind stays put", seen.size >= 3)
+            assertTrue("$kind blinks $blinks times in 4 minutes", blinks in 10..140); assertTrue("$kind isn't near the ground: ${one.y}", one.y in 240f..340f)
         }
     }
 
-    @Test fun theOwlChangesBranch() {
-        val owl = Swimmer(Kind.OWL, World.FOREST, wide, Random(2)); owl.scatter(emptyList(), .5f); val seen = mutableSetOf<Int>(); var openWhileMoving = 0; var x = owl.x
-        repeat(20 * 300) { owl.step(.05f, 1f, listOf(owl)); if (abs(owl.x - x) > 1) { if (owl.shut < .95f) openWhileMoving++; seen += owl.x.toInt() }; x = owl.x }
-        assertTrue("Only ${seen.size} branches", seen.size >= 5); assertEquals(0, openWhileMoving)
+    @Test fun someAreNeverSeenToMove() {
+        for (kind in Kind.entries.filter { it.still }) {
+            val one = Swimmer(kind, World.FOREST, wide, Random(2)); one.scatter(emptyList(), .5f); val seen = mutableSetOf<Int>(); var openWhileMoving = 0; var x = one.x
+            repeat(20 * 400) { one.step(.05f, 1f, listOf(one)); if (abs(one.x - x) > 1) { if (one.shut < .95f) openWhileMoving++; seen += one.x.toInt() }; x = one.x }
+            assertTrue("$kind is only in ${seen.size} places", seen.size >= 3); assertEquals(0, openWhileMoving)
+        }
+    }
+
+    @Test fun twoAnimalsDontStandInTheSamePlace() {
+        val all = mutableListOf<Swimmer>(); for (kind in World.FOREST.kinds) { val one = Swimmer(kind, World.FOREST, wide, Random(kind.ordinal)); one.scatter(all, all.size / 6f); all += one }
+        for (a in all) for (b in all) if (a !== b && a.kind.behind == b.kind.behind) assertTrue("${a.kind} and ${b.kind} start together", abs(a.x - b.x) > 50)
     }
 
     @Test fun theScreenOnlyRunsFastWhenItNeedsTo() {

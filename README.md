@@ -10,7 +10,7 @@ Everyone who writes to you becomes something that's always the same for them: an
 | Deep space | Astronaut, derelict station, ringed planet, lost probe, comet, far galaxy |
 | Planetrise | The same, above the edge of a planet at night |
 | Event horizon | The same, around a black hole |
-| Forest | Fox, eagle owl, wolf, lynx, stag, and something else. You only see their eyes |
+| Forest | Fox, eagle owl, wolf, lynx, stag, and something else, between the trees by moonlight. You only see their eyes, and the bark that they light up |
 
 ## Privacy
 
@@ -28,7 +28,7 @@ It asks for two permissions: `VIBRATE`, for haptics, and `SYSTEM_ALERT_WINDOW`, 
 
 - **The background is pure black**, so on an OLED screen most of the pixels are switched off.
 - **With only the clock on, it draws once a minute** and asks the screen for its slowest rate. It runs at the screen's fastest rate while something is moving or being touched.
-- **The hard work is done beforehand.** Everything is rendered on a computer by the tools in `tools/art`, which can take minutes for one picture: skin and shells lit from six directions, fur drawn hair by hair, and light traced around a black hole. The phone only has to bend and place the finished pictures.
+- **The hard work is done beforehand.** Everything is rendered on a computer by the tools in `tools/art`, which can take minutes for one picture: skin and shells lit from six directions, fur drawn hair by hair, light traced around a black hole, and a wood grown from a hundred thousand twigs and leaves. The phone only has to bend, mix and place the finished pictures.
 
 ## Building it
 
@@ -42,7 +42,9 @@ The pictures are already in `app/src/main/assets`. To make them again you need P
     cd tools/art
     python3 relief.py            # the sea
     python3 worlds.py            # space
-    python3 forest.py            # the forest
+    python3 forest.py            # the animals
+    python3 bodies.py
+    python3 wood.py              # the trees that they live between
     python3 digits.py            # the clock's numbers
 
 ## Licences
