@@ -50,6 +50,7 @@ jobs:
           $p = Start-Process out/Vigil.exe -ArgumentList '--shots', 'shots', 2880, 1800 -Wait -PassThru
           Get-Content shots/*.txt
           if ($p.ExitCode) { throw "It couldn't: $($p.ExitCode)" }
+          if (-not (Select-String -Path shots/graphics.txt -Pattern 'typeface Saira.*found' -Quiet)) { throw 'It has lost its typeface' }
           Add-Type -AssemblyName System.Drawing
           foreach ($f in Get-ChildItem shots/*.bmp) { $b = [System.Drawing.Image]::FromFile($f.FullName); $b.Save(($f.FullName -replace 'bmp$', 'png'), [System.Drawing.Imaging.ImageFormat]::Png); $b.Dispose(); Remove-Item $f }
       - uses: actions/upload-artifact@v4

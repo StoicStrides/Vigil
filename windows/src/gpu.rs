@@ -94,7 +94,8 @@ pub struct Gpu {
 
     pen: ID2D1DeviceContext,
     write: IDWriteFactory5,
-    fonts: IDWriteFontCollection1,
+    /// Each weight of the typeface: a shelf with only that on it, and what Windows calls it.
+    fonts: Vec<(IDWriteFontCollection1, HSTRING, DWRITE_FONT_WEIGHT)>,
     formats: HashMap<(Font, u32), IDWriteTextFormat>,
     written: HashMap<Said, u32>,
     cards: HashMap<u32, Written>,
@@ -242,12 +243,21 @@ impl Gpu {
             let write: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)?;
             let shelf = write.CreateInMemoryFontFileLoader()?;
             write.RegisterFontFileLoader(&shelf)?;
-            let set = write.CreateFontSetBuilder()?;
+            let mut fonts = vec![];
+            // All four files say that they're the same font, so they're kept apart, and Windows is asked what to call each.
             for f in [pics::SAIRA_200, pics::SAIRA_300, pics::SAIRA_400, pics::SAIRA_500] {
                 let file = shelf.CreateInMemoryFontFileReference(&write, f.as_ptr() as _, f.len() as u32, None)?;
+                let set = write.CreateFontSetBuilder()?;
                 set.AddFontFile(&file)?;
+                let one = write.CreateFontCollectionFromFontSet(&set.CreateFontSet()?)?;
+                let family = one.cast::<IDWriteFontCollection>()?.GetFontFamily(0)?;
+                let names = family.GetFamilyNames()?;
+                let mut name = vec![0u16; names.GetStringLength(0)? as usize + 1];
+                names.GetString(0, &mut name)?;
+                name.pop();
+                let weight = family.GetFont(0)?.GetWeight();
+                fonts.push((one, HSTRING::from_wide(&name), weight));
             }
-            let fonts = write.CreateFontCollectionFromFontSet(&set.CreateFontSet()?)?;
             (write, fonts)
         };
 
@@ -474,6 +484,24 @@ impl Gpu {
         Ok(out)
     }
 
+    /// Which typeface the words are really in, for the self-check.
+    pub fn typeface(&mut self) -> String {
+        let named = |g: &mut Gpu| -> Result<String> {
+            let w = g.lay("Vigil", Font::Regular, 16., None)?;
+            unsafe {
+                let mut name = [0u16; 100];
+                let mut shelf = None;
+                w.layout.GetFontFamilyName(0, &mut name, None)?;
+                w.layout.GetFontCollection(0, &mut shelf, None)?;
+                let (mut at, mut there) = (0, BOOL(0));
+                shelf.ok_or_else(Error::empty)?.FindFamilyName(PCWSTR(name.as_ptr()), &mut at, &mut there)?;
+                let name = String::from_utf16_lossy(name.split(|c| *c == 0).next().unwrap_or_default());
+                Ok(format!("{name}, {}", if there.as_bool() { "found" } else { "missing" }))
+            }
+        };
+        named(self).unwrap_or_else(|e| e.to_string())
+    }
+
     /// How much room the pictures take on the graphics card, in megabytes.
     pub fn weight(&self) -> f32 {
         self.loaded.values().map(|t| t.wide * t.high * 4. * 1.33).sum::<f32>() / 1e6
@@ -630,13 +658,8 @@ impl Gpu {
         if let Some(f) = self.formats.get(&(font, px.to_bits())) {
             return Ok(f.clone());
         }
-        let weight = match font {
-            Font::Thin => DWRITE_FONT_WEIGHT_EXTRA_LIGHT,
-            Font::Light => DWRITE_FONT_WEIGHT_LIGHT,
-            Font::Regular => DWRITE_FONT_WEIGHT_NORMAL,
-            Font::Medium => DWRITE_FONT_WEIGHT_MEDIUM,
-        };
-        let f = unsafe { self.write.CreateTextFormat(w!("Saira"), &self.fonts, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px, w!("en-GB"))? };
+        let (shelf, name, weight) = &self.fonts[font as usize];
+        let f = unsafe { self.write.CreateTextFormat(name, shelf, *weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px, w!("en-GB"))? };
         if self.formats.len() > 60 {
             self.formats.clear();
         }

@@ -96,7 +96,8 @@ pub fn take(folder: &Path, w: u32, h: u32) -> Result<()> {
         }
         save(&folder.join(format!("{}.bmp", s.name)), w, h, &g.copy()?);
     }
-    std::fs::write(folder.join("graphics.txt"), format!("{}, {:.0} MB of pictures at the end\r\n", g.name, g.weight())).ok();
+    let face = g.typeface();
+    std::fs::write(folder.join("graphics.txt"), format!("{}, {:.0} MB of pictures at the end\r\ntypeface {}\r\n", g.name, g.weight(), face)).ok();
     Ok(())
 }
 
