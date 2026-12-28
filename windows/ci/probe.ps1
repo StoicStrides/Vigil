@@ -6,6 +6,10 @@ Get-CimInstance Win32_VideoController | Format-List Name, CurrentHorizontalResol
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Wait-For($op, $type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); if ($t.Wait(20000)) { $t.Result } else { "TIMED OUT" } }
+# What the switches in Settings > Privacy & security > Notifications do: first for apps in general, then for desktop apps.
+$k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\userNotificationListener'
+"Before: " + (Get-ItemProperty $k -ErrorAction SilentlyContinue).Value + " / desktop apps: " + (Get-ItemProperty "$k\NonPackaged" -ErrorAction SilentlyContinue).Value
+if ($env:VIGIL_ALLOW) { New-Item $k -Force | Out-Null; Set-ItemProperty $k Value Allow; if ($env:VIGIL_ALLOW -eq '2') { New-Item "$k\NonPackaged" -Force | Out-Null; Set-ItemProperty "$k\NonPackaged" Value Allow } }
 [void][Windows.UI.Notifications.Management.UserNotificationListener, Windows.UI.Notifications.Management, ContentType = WindowsRuntime]
 [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime]
@@ -28,4 +32,5 @@ try {
 "Light sensor: " + ([Windows.Devices.Sensors.LightSensor, Windows.Devices.Sensors, ContentType = WindowsRuntime]::GetDefault())
 Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\userNotificationListener' -ErrorAction SilentlyContinue | Format-List
 Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\userNotificationListener' -ErrorAction SilentlyContinue | Format-List
-"Tools:"; rustc --version; rustup target list --installed; Get-ChildItem 'C:\Program Files (x86)\WiX*' -ErrorAction SilentlyContinue; Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -ErrorAction SilentlyContinue | Select-Object Name; Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\lib' -ErrorAction SilentlyContinue | Select-Object FullName
+try { $h = [Windows.Foundation.TypedEventHandler[Windows.UI.Notifications.Management.UserNotificationListener, Windows.UI.Notifications.UserNotificationChangedEventArgs]] { }; $l.add_NotificationChanged($h); "The change event can be used" } catch { "The change event can't be used: $_" }
+Get-ChildItem $k -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + " = " + $_.GetValue('Value') }
