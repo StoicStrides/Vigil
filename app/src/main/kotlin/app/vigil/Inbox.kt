@@ -16,7 +16,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
 /** Everything waiting from one person or one app, which is one creature. */
-data class Mail(val key: String, val name: String, val lines: List<String>, val ids: List<String>, val time: Long)
+data class Mail(val key: String, val name: String, val lines: List<String>, val ids: List<String>, val time: Long, val group: Boolean = false)
 
 /** What's waiting right now. It's only ever in memory, so nothing about a message is written down. */
 object Inbox {
@@ -74,7 +74,7 @@ class Listener : NotificationListenerService() {
             if (lines.isEmpty()) continue
             groups.getOrPut(s.packageName + if (who != app) "|$who" else "") { mutableListOf() } += Triple(s, who, lines)
         }
-        Inbox.set(groups.map { (key, list) -> Mail(key, list.last().second, list.flatMap { it.third }.distinct().takeLast(8), list.map { it.first.key }, list.last().first.postTime) }.sortedBy { it.time })
+        Inbox.set(groups.map { (key, list) -> Mail(key, list.last().second, list.flatMap { it.third }.distinct().takeLast(8), list.map { it.first.key }, list.last().first.postTime, list.last().first.notification.extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION)) }.sortedBy { it.time })
     }
 
     @Suppress("DEPRECATION")

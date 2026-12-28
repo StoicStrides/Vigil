@@ -58,6 +58,11 @@ class Feel(context: Context) {
         Kind.OWL -> send(VibrationEffect.EFFECT_TICK, P(PRIMITIVE_QUICK_RISE, .3f), P(PRIMITIVE_LOW_TICK, .5f, 70))
         Kind.WOLF -> send(VibrationEffect.EFFECT_HEAVY_CLICK, P(PRIMITIVE_SLOW_RISE, .3f), P(PRIMITIVE_CLICK, .8f))
         Kind.OTHER -> send(VibrationEffect.EFFECT_TICK, P(PRIMITIVE_LOW_TICK, .12f), P(PRIMITIVE_SLOW_RISE, .18f, 180))
+
+        // Wings against your finger, a fish turning under it, and thunder a long way off.
+        Kind.DEATH, Kind.LUNA, Kind.TIGER, Kind.EMPEROR, Kind.HAWK, Kind.ATLAS -> send(VibrationEffect.EFFECT_TICK, P(PRIMITIVE_LOW_TICK, .30f), P(PRIMITIVE_LOW_TICK, .42f, 26), P(PRIMITIVE_LOW_TICK, .36f, 26), P(PRIMITIVE_LOW_TICK, .24f, 28), P(PRIMITIVE_LOW_TICK, .12f, 34))
+        Kind.KOHAKU, Kind.TANCHO, Kind.OGON, Kind.SHOWA, Kind.ASAGI, Kind.SANKE -> send(VibrationEffect.EFFECT_CLICK, P(PRIMITIVE_QUICK_FALL, .45f), P(PRIMITIVE_LOW_TICK, .3f, 70))
+        Kind.LEVIATHAN, Kind.WRAITH, Kind.WYRM, Kind.CROWN, Kind.STRIDER, Kind.ANTLER -> send(VibrationEffect.EFFECT_HEAVY_CLICK, P(PRIMITIVE_SLOW_RISE, .30f), P(PRIMITIVE_THUD, .85f), P(PRIMITIVE_SPIN, .22f, 60), P(PRIMITIVE_LOW_TICK, .3f, 90), P(PRIMITIVE_LOW_TICK, .14f, 120))
     }
 
     fun leave(k: Kind) = when (k) {
@@ -68,6 +73,7 @@ class Feel(context: Context) {
         Kind.FOX, Kind.WOLF, Kind.LYNX, Kind.STAG -> send(VibrationEffect.EFFECT_DOUBLE_CLICK, P(PRIMITIVE_TICK, .7f), P(PRIMITIVE_TICK, .45f, 55), P(PRIMITIVE_TICK, .25f, 60), P(PRIMITIVE_LOW_TICK, .15f, 65))
         Kind.OWL -> send(VibrationEffect.EFFECT_TICK, P(PRIMITIVE_QUICK_RISE, .35f), P(PRIMITIVE_QUICK_FALL, .3f), P(PRIMITIVE_QUICK_RISE, .2f, 40))
         Kind.OTHER -> send(VibrationEffect.EFFECT_TICK, P(PRIMITIVE_SLOW_RISE, .15f))
+        Kind.LEVIATHAN, Kind.WRAITH, Kind.WYRM, Kind.CROWN, Kind.STRIDER, Kind.ANTLER -> send(VibrationEffect.EFFECT_HEAVY_CLICK, P(PRIMITIVE_THUD, 1f), P(PRIMITIVE_LOW_TICK, .4f, 80), P(PRIMITIVE_LOW_TICK, .2f, 110))
         else -> send(VibrationEffect.EFFECT_CLICK, P(PRIMITIVE_CLICK, .5f), P(PRIMITIVE_QUICK_FALL, .55f))
     }
 

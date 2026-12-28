@@ -28,13 +28,14 @@ class Places(private val assets: AssetManager, private val ready: () -> Unit) {
     }
 
     /** [plain] is an ordinary paint, and [tint] is one that turns the picture into the clock's colour. */
-    fun draw(c: Canvas, wide: Float, t: Float, dx: Float, dy: Float, level: Float, alpha: Float, flipped: Boolean, plain: Paint, tint: Paint) {
+    fun draw(c: Canvas, wide: Float, t: Float, dx: Float, dy: Float, level: Float, alpha: Float, flipped: Boolean, cities: Float, plain: Paint, tint: Paint) {
         if (pictures.isEmpty() || alpha < .01f) return
         if (world == World.ORBIT) {
             val w = max(1000f, wide + 104); val h = w * .124f; box.set((wide - w) / 2 + dx, 284 + dy * .4f, (wide + w) / 2 + dx, 284 + dy * .4f + h)
             val r = w; c.drawCircle((wide) / 2 + dx, box.top + w * .008f + r, r, black)
-            plain.alpha = (alpha * lerp(.5f, .85f, level) * 255).toInt(); c.drawBitmap(pictures[0], null, box, plain)
-            tint.alpha = (alpha * lerp(.45f, 1f, level) * 255).toInt(); c.drawBitmap(pictures[1], null, box, tint)
+            // The lights come on as it gets dark, and the air is brighter while it isn't.
+            plain.alpha = (alpha * lerp(.10f, 1f, cities) * lerp(.5f, .85f, level) * 255).toInt(); c.drawBitmap(pictures[0], null, box, plain)
+            tint.alpha = (alpha * lerp(1f, .86f, cities) * lerp(.45f, 1f, level) * 255).toInt(); c.drawBitmap(pictures[1], null, box, tint)
         } else {
             // Anything that passes behind it is gone.
             val x = wide / 2 + dx; val y = 192 + dy; black.alpha = 255; if (alpha > .5f) c.drawCircle(x, y, 114f, black)

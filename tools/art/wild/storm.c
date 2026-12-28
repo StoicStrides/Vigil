@@ -1,0 +1,36 @@
+// Thunderclouds as a real volume, lit from inside by lightning, with something enormous in the way. gcc -O3 -march=native -ffast-math -fopenmp storm.c -lm
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static float T[1 << 16];
+static inline float h3(int x, int y, int z) { unsigned h = (unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u; h ^= h >> 13; h *= 0x5bd1e995; h ^= h >> 15; return T[h & 65535]; }
+static inline float cl(float a, float b, float x) { return x < a ? a : x > b ? b : x; }
+static inline float sm(float a, float b, float x) { x = cl(0, 1, (x - a) / (b - a)); return x * x * (3 - 2 * x); }
+#define M(u, w, t) ((u) + ((w) - (u)) * (t))
+static float noise(float px, float py, float pz) { int x = (int)floorf(px), y = (int)floorf(py), z = (int)floorf(pz); float a = px - x, b = py - y, c = pz - z; a = a * a * (3 - 2 * a); b = b * b * (3 - 2 * b); c = c * c * (3 - 2 * c); return M(M(M(h3(x, y, z), h3(x + 1, y, z), a), M(h3(x, y + 1, z), h3(x + 1, y + 1, z), a), b), M(M(h3(x, y, z + 1), h3(x + 1, y, z + 1), a), M(h3(x, y + 1, z + 1), h3(x + 1, y + 1, z + 1), a), b), c); }
+static float fbm(float x, float y, float z, int n) { float s = 0, k = .5f; for (int i = 0; i < n; i++) { s += k * noise(x, y, z); k *= .52f; float nx = (.00f * x + .80f * y + .60f * z) * 2.07f + 3.1f, ny = (-.80f * x + .36f * y - .48f * z) * 2.07f + 1.7f, nz = (-.60f * x - .48f * y + .64f * z) * 2.07f + 5.3f; x = nx; y = ny; z = nz; } return s; }
+int main(int c, char **a) { // storm W H D scale zstep seed sea lights.bin(nl) caps.bin(nc) out.bin ; everything in world units of 1100 x 400
+  int W = atoi(a[1]), H = atoi(a[2]), D = atoi(a[3]); float S = atof(a[4]), Z = atof(a[5]); int seed = atoi(a[6]), sea = atoi(a[7]), nl = atoi(a[9]), nc = atoi(a[11]); srand(seed); for (int i = 0; i < 65536; i++) T[i] = rand() / (float)RAND_MAX;
+  float *L = malloc(nl * 20 + 4), *C = malloc(nc * 40 + 4); FILE *f = fopen(a[8], "rb"); if (!f || (int)fread(L, 20, nl, f) != nl) return 1; fclose(f); f = fopen(a[10], "rb"); if (!f || (int)fread(C, 40, nc, f) != nc) return 2; fclose(f);
+  size_t n = (size_t)W * H * D; float *den = malloc(n * 4), *obj = malloc(n * 4);
+  #define AT(x, y, z) (((size_t)(z) * H + (y)) * W + (x))
+  #pragma omp parallel for schedule(dynamic, 2)
+  for (int z = 0; z < D; z++) for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { float X = x * S, Y = y * S, Q = z * Z; float w = fbm(X / 210 + 9, Y / 150, Q / 210, 2) - .4f; float b = fbm(X / 150 + w * 1.1f, Y / 105 + w * .9f + 4, Q / 150 + 7, 6); float edge = sea ? sm(268, 120, Y) * .17f - .34f * sm(120, 262, Y) - .05f : .10f * fabsf(Y - 200) / 200; float dd = sm(.47f - edge, .70f - edge, b); float u1 = (.36f * X + .48f * Y - .80f * Q) / 34 + w * 6, u2 = (-.80f * X + .60f * Y) / 34 + w * 5, u3 = (.48f * X + .64f * Y + .60f * Q) / 34; float puff = 1 - fabsf(2 * (fbm(u1, u2, u3, 3) / .89f) - 1) * 2.1f; puff = cl(0, 1, puff); den[AT(x, y, z)] = dd * (.35f + 1.35f * puff * puff + .3f * puff) + .008f; obj[AT(x, y, z)] = 1e9f; }
+  for (int i = 0; i < nc; i++) { float *q = C + i * 10; float sq = q[8], bl = q[9]; float m = fmaxf(q[3], q[7]) + 12; int x0 = cl(0, W - 1, (fminf(q[0], q[4]) - m) / S), x1 = cl(0, W - 1, (fmaxf(q[0], q[4]) + m) / S), y0 = cl(0, H - 1, (fminf(q[1], q[5]) - m) / S), y1 = cl(0, H - 1, (fmaxf(q[1], q[5]) + m) / S), z0 = cl(0, D - 1, (fminf(q[2], q[6]) - m) / Z), z1 = cl(0, D - 1, (fmaxf(q[2], q[6]) + m) / Z); float dx = q[4] - q[0], dy = q[5] - q[1], dz = (q[6] - q[2]) * sq, dd = dx * dx + dy * dy + dz * dz + 1e-6f;
+    #pragma omp parallel for
+    for (int z = z0; z <= z1; z++) for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) { float px = x * S - q[0], py = y * S - q[1], pz = (z * Z - q[2]) * sq; float t = cl(0, 1, (px * dx + py * dy + pz * dz) / dd); float ex = px - dx * t, ey = py - dy * t, ez = pz - dz * t; float r = q[3] + (q[7] - q[3]) * t, e = sqrtf(ex * ex + ey * ey + ez * ez) - r; float *o = obj + AT(x, y, z); if (*o > 1e8f) *o = e; else { float h = fmaxf(bl - fabsf(*o - e), 0) / bl; *o = fminf(*o, e) - h * h * bl * .25f; } } }
+  int w2 = W / 3, h2 = H / 3, d2 = D / 2; size_t n2 = (size_t)w2 * h2 * d2; float *e2 = malloc(n2 * 4), *l2 = malloc(n2 * 4), *out = calloc((size_t)W * H * (nl + 1), 4);
+  #pragma omp parallel for
+  for (int z = 0; z < d2; z++) for (int y = 0; y < h2; y++) for (int x = 0; x < w2; x++) { float s = 0; for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) { size_t k = AT(x * 3 + i, y * 3 + j, z * 2 + (i & 1)); s += den[k] * .022f + (obj[k] < 0 ? .6f : 0); } e2[((size_t)z * h2 + y) * w2 + x] = s / 9; }
+  for (int i = 0; i < nl; i++) { float *q = L + i * 5; 
+    #pragma omp parallel for schedule(dynamic, 1)
+    for (int z = 0; z < d2; z++) for (int y = 0; y < h2; y++) for (int x = 0; x < w2; x++) { float X = (x * 3 + 1) * S, Y = (y * 3 + 1) * S, Q = (z * 2 + .5f) * Z; float dx = q[0] - X, dy = q[1] - Y, dz = q[2] - Q, m = sqrtf(dx * dx + dy * dy + dz * dz); int st = 96; float s = 0; float jit = h3(x * 3 + 1, y * 3 + 2, z * 3 + i); for (int k = 0; k < st; k++) { float t = (k + jit) / st; float fx = (X + dx * t) / S / 3 - .5f, fy = (Y + dy * t) / S / 3 - .5f, fz = (Q + dz * t) / Z / 2 - .5f; if (fx < 0 || fy < 0 || fz < 0 || fx >= w2 - 1 || fy >= h2 - 1 || fz >= d2 - 1) continue; int xx = fx, yy = fy, zz = fz; fx -= xx; fy -= yy; fz -= zz; const float *g = e2 + ((size_t)zz * h2 + yy) * w2 + xx; int A = w2, B = w2 * h2; s += M(M(M(g[0], g[1], fx), M(g[A], g[A + 1], fx), fy), M(M(g[B], g[B + 1], fx), M(g[A + B], g[A + B + 1], fx), fy), fz); } s *= m / st; l2[((size_t)z * h2 + y) * w2 + x] = q[4] / (m * m + q[3] * q[3]) * (expf(-s) + .22f * expf(-s * .28f)); }
+    { float *b = malloc(n2 * 4); for (int pass = 0; pass < 2; pass++) { // evens out what's left of the steps
+      #pragma omp parallel for
+      for (int z = 0; z < d2; z++) for (int y = 0; y < h2; y++) for (int x = 0; x < w2; x++) { float s = 0, m = 0; for (int c = -1; c <= 1; c++) for (int v = -1; v <= 1; v++) for (int u = -1; u <= 1; u++) { int X = x + u, Y = y + v, Q = z + c; if (X < 0 || Y < 0 || Q < 0 || X >= w2 || Y >= h2 || Q >= d2) continue; float k = (u ? 1 : 2) * (v ? 1 : 2) * (c ? 1 : 2); s += k * l2[((size_t)Q * h2 + Y) * w2 + X]; m += k; } b[((size_t)z * h2 + y) * w2 + x] = s / m; }
+      memcpy(l2, b, n2 * 4); } free(b); }
+    #pragma omp parallel for schedule(dynamic, 4)
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { float Tm = 1, s = 0, so = 0; for (int z = 0; z < D && Tm > .003f; z++) { size_t k = AT(x, y, z); float o = cl(0, 1, .5f - obj[k] / (1.6f * S)); float fx = cl(0, w2 - 1.001f, (x - 1) / 3.f), fy = cl(0, h2 - 1.001f, (y - 1) / 3.f), fz = cl(0, d2 - 1.001f, (z - .5f) / 2.f); int ix = fx, iy = fy, iz = fz; fx -= ix; fy -= iy; fz -= iz; float *g = l2 + ((size_t)iz * h2 + iy) * w2 + ix; int A = w2, B = w2 * h2; float li = M(M(M(g[0], g[1], fx), M(g[A], g[A + 1], fx), fy), M(M(g[B], g[B + 1], fx), M(g[A + B], g[A + B + 1], fx), fy), fz);
+        float e = den[k] * .022f * Z * (1 - o), al = 1 - expf(-e); s += Tm * al * li; Tm *= 1 - al; if (o > 0) { so += Tm * o; Tm *= 1 - o; } } float *p = out + ((size_t)y * W + x) * (nl + 1); p[i] = s; p[nl] = so; } }
+  f = fopen(a[12], "wb"); fwrite(out, 4, (size_t)W * H * (nl + 1), f); fclose(f); return 0; }
