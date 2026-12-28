@@ -215,6 +215,48 @@ pub fn take(folder: &Path, w: u32, h: u32, only: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// How evenly every scene and every clock wears the screen: thirty days of real minutes with nobody waiting, drawn small,
+/// added up as light and not as signal. 1 would be a dot that's fully lit and never goes off.
+pub fn wear(folder: &Path) -> Result<()> {
+    let (w, h) = (720, 450);
+    let mut g = Gpu::new(|| {})?;
+    g.patient = true;
+    g.canvas(w, h)?;
+    let light: Vec<f32> = (0..256).map(|v| (v as f32 / 255.).powf(2.2)).collect();
+    let mut lines = vec![];
+    let scenes = World::ALL.iter().map(|w| (*w, Style::Glass, Battery::Off));
+    let clocks = Style::ALL.iter().map(|s| (World::Deep, *s, Battery::Off));
+    let batteries = Battery::ALL.iter().map(|b| (World::Deep, Style::Glass, *b));
+    for (world, style, battery) in scenes.chain(clocks).chain(batteries) {
+        let mut look = Look { world, screen: 100, ..Look::default() };
+        look.set_own(|o| (o.style, o.battery) = (style, battery));
+        let mut v = View::new(look);
+        v.power(Some(Charge { level: 0.8, charging: true, minutes: None, held: true }));
+        v.resize(w as f32, h as f32);
+        let (mut all, mut n, mut t) = (vec![0f32; (w * h * 3) as usize], 0, 0.);
+        for m in (0..30 * 1440).step_by(97) {
+            let clock = Now { minute: 29_700_000. + m as f64, hour: m / 60 % 24, past: m % 60, day: true, date: String::new() };
+            v.open();
+            for _ in 0..60 {
+                t += 0.1;
+                v.draw(&mut crate::paper::Nothing::default(), t, &clock);
+            }
+            v.forget_words();
+            g.begin(v.k)?;
+            v.draw(&mut g, t + 0.01, &clock);
+            all.iter_mut().zip(g.copy()?).for_each(|(a, p)| *a += light[p as usize]);
+            n += 1;
+        }
+        all.iter_mut().for_each(|a| *a /= n as f32);
+        let average = all.iter().sum::<f32>() / all.len() as f32;
+        all.sort_by(f32::total_cmp);
+        let (hot, top) = (all[all.len() - 1], all[all.len() - all.len() / 1000]);
+        lines.push(format!("{:8} {:8} {:8} hottest spot {hot:.3}  top 0.1% {top:.3}  average {average:.4}", world.scene().id, style.id(), battery.id()));
+        std::fs::write(folder.join("wear.txt"), lines.join("\r\n") + "\r\n").ok();
+    }
+    Ok(())
+}
+
 /// The simplest kind of picture file there is.
 fn save(path: &Path, w: u32, h: u32, rgb: &[u8]) {
     let row = (w as usize * 3).next_multiple_of(4);

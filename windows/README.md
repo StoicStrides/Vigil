@@ -1,21 +1,26 @@
 # Vigil for Windows
 
-The same clock as the phone's, for a laptop standing beside your monitor. The same five scenes, on a 16:10 touchscreen.
+The same clock as the phone's, for a laptop standing beside your monitor: the same eleven scenes and thirteen clocks, on a 16:10 touchscreen.
 
-It's one program of about 28 MB with nothing else to install, built for ARM64 (Snapdragon) and for x64 (Intel and AMD). It needs Windows 11.
+It's one program of about SIZE MB with nothing else to install, built for ARM64 (Snapdragon) and for x64 (Intel and AMD). It needs Windows 11.
 
 ## Using it
 
 - **Tap** a creature to read it, and tap again to put it back. **Swipe** it away to clear it from Windows too.
-- **Tap the dark** for the buttons: full messages or only names, settings, and close.
-- It works with a finger, a pen or a mouse. With a keyboard: the arrows read one after another, `Delete` clears, `N` hides messages, `S` opens the settings, `1` to `5` change scene, and `Esc` goes back or closes.
+- **Hold** the clock to change it while you watch: the scene, the numbers, the battery, colours, messages and what happens at night. Drag the time anywhere, and pinch it or turn the mouse wheel to change its size. Each scene keeps its own.
+- **Swipe across the dark** for the next look that you've saved, or the next scene if you haven't. A look can also put itself on at a time of day.
+- **Tap the dark** for the buttons: whole messages or only names, changing the clock, set-up, and close.
+- **Set-up** has who's which creature, their colour, how close they come, how fast and from which side, and everything about the screen and the battery.
+- It works with a finger, a pen or a mouse. With a keyboard: the arrows read one after another, `Delete` clears, `N` hides messages, `E` changes the clock, `S` opens set-up, `1` to `0` change scene, and `Esc` goes back or closes. While you're changing the clock, `Tab` goes through the words, and the arrows and `+` and `-` move the time and change its size.
+
+Two things from the phone aren't here: haptics, and showing your next alarm, because Windows doesn't let one app ask another's clock.
 
 ## Privacy
 
 Vigil can see every notification, so it can't tell anyone about them:
 
 - There's no code in it that can go online. `ci/check.py` reads the finished program, and the build fails if it uses any part of Windows that could.
-- Messages are only ever in memory. What's kept is `%LOCALAPPDATA%\Vigil\settings.txt`: your settings, and which creature belongs to which name. Uninstalling deletes it.
+- Messages are only ever in memory. What's kept is `%LOCALAPPDATA%\Vigil\settings.txt`: your settings and saved looks, and what you've chosen for each name. Uninstalling deletes it.
 - It's made with Microsoft's own [description of Windows](https://github.com/microsoft/windows-rs) for Rust, and [image-webp](https://github.com/image-rs/image-webp) to unpack its pictures. Anything else stops the build.
 
 Unlike Android, Windows can't be told to keep one program offline by leaving out a permission. If you'd like it enforced as well as checked, block `Vigil.exe` for outgoing connections in Windows Firewall. It'll never notice.
@@ -43,8 +48,16 @@ Actions builds and tests it on real ARM64 and x64 Windows for every push. To do 
 
 `cargo test` also works on Linux and a Mac, for everything that isn't about Windows itself. `Vigil.exe --shots FOLDER` saves a picture of every screen.
 
-The creatures, the scenery and the numbers are the phone's own files in `app/src/main/assets`. Only the forest is painted again, because this screen is taller:
+## The pictures
+
+Every picture has at least one dot of its own for each of the screen's, at the largest that it's ever drawn on 2880 x 1800, reading view included. Those that the phone has at that size are its own files, in `app/src/main/assets`. The rest are painted again, larger, into `windows/assets`:
 
     cd windows/art
+    python3 audit.py        # how large everything is ever drawn, measured by the app itself; the tests do this too
+    python3 sharper.py ...  # numbers, planets, spacecraft, the black hole, lily pads, animals' bodies
+    python3 great.py        # the great moth
+    python3 laptop.py       # the storms, with big.c
     python3 tall_wood.py    # the trees
     python3 gaps.py         # where the gaps between them are, for src/swim.rs
+
+With the laptop stood upright, the trees and the storms are brought closer to fill the height, and then they're a little softer.

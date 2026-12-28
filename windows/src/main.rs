@@ -6,6 +6,7 @@
 //!     Vigil.exe --check FILE SECONDS   runs for a while, then writes down how it went
 //!     Vigil.exe --goodbye              takes away its settings, for the uninstaller
 //!     Vigil.exe --shots FOLDER [WIDE HIGH] [--only NAME]  saves a picture of every screen, or of some
+//!     Vigil.exe --wear FOLDER          works out how evenly a month of the clock wears the screen
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
@@ -19,6 +20,12 @@ fn main() {
         let folder = std::path::PathBuf::from(folder);
         if let Err(e) = shots::take(&folder, size(2, 2880), size(3, 1800), after("--only", 1).as_deref()) {
             let _ = std::fs::write(folder.join("failed.txt"), format!("{e:?}"));
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(folder) = after("--wear", 1) {
+        if shots::wear(std::path::Path::new(&folder)).is_err() {
             std::process::exit(1);
         }
         return;

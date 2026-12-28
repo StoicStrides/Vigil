@@ -243,6 +243,9 @@ pub struct Page<'a> {
 
 impl Page<'_> {
     pub fn ink(&self, c: Rgb) -> Rgb {
+        if c == Rgb::BLACK {
+            return c;
+        }
         let grey = 0.3 * c.0 + 0.55 * c.1 + 0.15 * c.2;
         blend(c, self.hue.times(grey.max(0.25)), self.night)
     }
