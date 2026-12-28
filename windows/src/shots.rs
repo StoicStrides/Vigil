@@ -120,7 +120,7 @@ fn list(only: Option<&str>) -> Vec<Shot> {
     add("orbit-noon".into(), World::Orbit, 2, &|s| s.clock = (12, 34));
     add("deep-moved".into(), World::Deep, 3, &|s| s.minute += 96.);
     add("koi-touched".into(), World::Koi, 4, &|s| s.touch = Some((500., 300., 1.1)));
-    add("ocean-touched".into(), World::Ocean, 3, &|s| s.touch = Some((300., 480., 0.5)));
+    add("ocean-touched".into(), World::Ocean, 3, &|s| s.touch = Some((820., 520., 0.4)));
     add("ocean-visitor".into(), World::Ocean, 0, &|s| s.visitor = Some(34.));
     all
 }
@@ -173,7 +173,7 @@ pub fn take(folder: &Path, w: u32, h: u32, only: Option<&str>) -> Result<()> {
         let mut first = true;
         while t < end {
             let was = t;
-            t += if more > 10. { 0.1 } else { step };
+            t += step;
             let happens = |ago: f64| was <= end - ago && t > end - ago;
             if s.turned.is_some_and(happens) {
                 clock = now(past + 1);
@@ -182,6 +182,17 @@ pub fn take(folder: &Path, w: u32, h: u32, only: Option<&str>) -> Result<()> {
                 let (x, y) = (x * v.k, y * v.k);
                 v.press(x, y, t);
                 v.forget();
+            }
+            // Only the first really has to be drawn, so that its pictures load, and then the last few.
+            let real = first || t > end - step * 4.;
+            if t > end - step * 4. && was <= end - step * 4. {
+                v.forget_words();
+            }
+            if !real {
+                v.draw(&mut crate::paper::Nothing::default(), t, &clock);
+                e.draw(&mut crate::paper::Nothing::default(), size, dots, v.k, &v.look, &facts, 0., step as f32);
+                p.draw(&mut crate::paper::Nothing::default(), size, dots, v.k, &v.look, &facts, 0., step as f32);
+                continue;
             }
             g.begin(v.k)?;
             v.draw(&mut g, t, &clock);

@@ -130,23 +130,61 @@ pub struct Nothing {
     pub pics: Vec<(Pic, usize)>,
     pub fx: Vec<Fx>,
     sheets: usize,
+    /// If it's asked to measure: how many dots of the screen the whole of each picture has covered at its largest, across
+    /// and down.
+    pub measure: bool,
+    pub largest: std::collections::BTreeMap<Pic, (f32, f32)>,
+}
+impl Nothing {
+    fn covers(&mut self, p: Pic, wide: f32, high: f32) {
+        let was = self.largest.entry(p).or_default();
+        *was = (was.0.max(wide), was.1.max(high));
+    }
 }
 impl Paper for Nothing {
     fn want(&mut self, _: &[Pic]) {}
     fn has(&self, _: Pic) -> bool {
         true
     }
-    fn pic(&mut self, p: Pic, _: &Place, _: [f32; 4], t: &Tint) {
+    fn pic(&mut self, p: Pic, at: &Place, to: [f32; 4], t: &Tint) {
         assert!(t.alpha.is_finite() && t.m.iter().flatten().all(|v| v.is_finite()));
+        if self.measure && t.alpha > 0.02 {
+            self.covers(p, to[2].abs() * at.a.hypot(at.b), to[3].abs() * at.c.hypot(at.d));
+        }
         self.drawn += 1;
         self.pics.push((p, self.drawn));
     }
     fn mesh(&mut self, p: Pic, at: &Place, across: usize, down: usize, points: &[[f32; 2]], t: &Tint) {
         assert_eq!((across + 1) * (down + 1), points.len());
         assert!(points.iter().flatten().all(|v| v.is_finite()) && at.x.is_finite());
+        if self.measure && t.alpha > 0.02 {
+            // The longest row and the longest column, following however it's bent.
+            let far = |a: [f32; 2], b: [f32; 2]| {
+                let (p, q) = (at.of(a[0], a[1]), at.of(b[0], b[1]));
+                (p.0 - q.0).hypot(p.1 - q.1)
+            };
+            let n = across + 1;
+            let row = |j: usize| (0..across).map(|i| far(points[j * n + i], points[j * n + i + 1])).sum::<f32>();
+            let column = |i: usize| (0..down).map(|j| far(points[j * n + i], points[(j + 1) * n + i])).sum::<f32>();
+            let wide = (0..=down).map(row).fold(0., f32::max);
+            let high = (0..=across).map(column).fold(0., f32::max);
+            self.covers(p, wide, high);
+        }
         self.pic(p, at, [0.; 4], t);
     }
-    fn wrapped(&mut self, p: Pic, at: &Place, across: usize, down: usize, points: &[[f32; 2]], _: &[[f32; 2]], t: &Tint) {
+    fn wrapped(&mut self, p: Pic, at: &Place, across: usize, down: usize, points: &[[f32; 2]], from: &[[f32; 2]], t: &Tint) {
+        if self.measure {
+            // Only some of it is seen at once, so what counts is how far apart its dots end up at their widest.
+            for (q, u) in points.windows(2).zip(from.windows(2)) {
+                let (a, b) = (at.of(q[0][0], q[0][1]), at.of(q[1][0], q[1][1]));
+                let share = (u[1][0] - u[0][0]).abs();
+                if share > 1e-4 && (u[1][1] - u[0][1]).abs() < 1e-4 {
+                    self.covers(p, (a.0 - b.0).hypot(a.1 - b.1) / share, 0.);
+                }
+            }
+            self.drawn += 1;
+            return;
+        }
         self.mesh(p, at, across, down, points, t);
     }
     fn glow(&mut self, p: Pic, at: &Place, to: [f32; 4], c: Rgb, alpha: f32) {
@@ -186,8 +224,12 @@ impl Paper for Nothing {
     fn block(&mut self, _: &Place, _: [f32; 4], _: f32, _: f32, _: Rgb, _: f32) {
         self.drawn += 1;
     }
-    fn trees(&mut self, _: &Place, _: usize, _: [f32; 4], _: Rgb, _: &[Lamp]) {
+    fn trees(&mut self, at: &Place, row: usize, to: [f32; 4], _: Rgb, _: &[Lamp]) {
         self.drawn += 1;
+        if self.measure {
+            let p = crate::pics::pic(["forest/back_moon", "forest/mid_moon", "forest/front_moon"][row]);
+            self.covers(p, to[2] * at.a, to[3] * at.d);
+        }
     }
     fn set(&mut self, text: &str, _: Font, size: f32, wrap: Option<f32>) -> Card {
         let w = text.chars().count() as f32 * size * 0.52;

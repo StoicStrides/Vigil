@@ -427,14 +427,14 @@ struct Globe {
     now: Vec<[f32; 2]>,
 }
 impl Globe {
-    const ACROSS: usize = 22;
-    const DOWN: usize = 14;
+    const ACROSS: usize = 48;
+    const DOWN: usize = 40;
     fn new() -> Globe {
         let (r, lean) = (41.2f32, -0.36f32);
         let (s, k) = lean.sin_cos();
         let (mut at, mut on) = (vec![], vec![]);
-        // Closer together near the edge, where the ball curves away fastest.
-        let spread = |i: usize, n: usize| ((i as f32 / n as f32 * 2. - 1.) * (1. - 1e-4)).asin();
+        // Enough of them that its edge is round even when it's close.
+        let spread = |i: usize, n: usize| (i as f32 / n as f32 - 0.5) * PI * (1. - 1e-4);
         for v in 0..=Self::DOWN {
             for h in 0..=Self::ACROSS {
                 let (la, lo) = (spread(v, Self::DOWN), spread(h, Self::ACROSS));

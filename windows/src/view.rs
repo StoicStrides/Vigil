@@ -535,7 +535,8 @@ impl View {
             return;
         }
         let n = ids.len() as i32;
-        let at = self.reading.and_then(|r| ids.iter().position(|i| *i == r)).map_or(if by > 0 { 0 } else { n - 1 }, |i| (i as i32 + by).rem_euclid(n));
+        let at =
+            self.reading.and_then(|r| ids.iter().position(|i| *i == r)).map_or(if by > 0 { 0 } else { n - 1 }, |i| (i as i32 + by).rem_euclid(n));
         self.read(Some(ids[at as usize]), now);
     }
     /// Clears whatever's being read.
@@ -907,7 +908,10 @@ impl View {
             || !self.sparks.is_empty()
             || world == World::Forest && between(self.grown)
             || between(self.menu)
-            || self.ones.iter().any(|o| o.held || !o.here() || o.drag != 0. || o.poke > 0. || o.read != (self.reading == Some(o.swim.id)) as i32 as f32);
+            || self
+                .ones
+                .iter()
+                .any(|o| o.held || !o.here() || o.drag != 0. || o.poke > 0. || o.read != (self.reading == Some(o.swim.id)) as i32 as f32);
         let settling = want > 0.
             || self.amp > 0.
             || self.night != self.dark as i32 as f32
@@ -1664,7 +1668,14 @@ fn live(o: &mut One, dt: f32, open: f32, reading: Option<u64>, look: &Look, wide
     let moving = look.moving;
     if !o.here() {
         // With gravity on, whatever you swipe away goes into the black hole.
-        o.out += dt / if o.sent == 0 { 2.4 } else if lens { 3.4 } else { goodbye(kind) };
+        o.out += dt
+            / if o.sent == 0 {
+                2.4
+            } else if lens {
+                3.4
+            } else {
+                goodbye(kind)
+            };
         if o.out >= 1. {
             return false;
         }
@@ -1962,7 +1973,8 @@ impl Drawing<'_> {
         let (e, w, out) = (soft(o.read), o.sent as f32, if o.here() { 0. } else { o.out });
         let mut a = self.shown * (1. - soft(o.push)) * self.hidden();
         let still = !self.look.moving as i32 as f32;
-        let long = if marks { 314. } else { 233. } * s.size * o.close;
+        // Never past what it was painted with.
+        let long = (if marks { 314. } else { 233. } * s.size * o.close).min(460.);
         let aim = -0.42 - s.heading;
         let mut h = s.heading + aim.sin().atan2(aim.cos()) * e;
         let mut x = lerp(s.x + self.aside(o) + self.dx * still, self.wide * 0.207, e) + o.drag;
@@ -2277,7 +2289,13 @@ mod tests {
     fn forest_names_fit_between_the_trees_and_stay_with_their_eyes() {
         let mut t = Test::new(World::Forest, 0);
         let names = ["Al", "Family group", "Christopher Montgomery-Featherstonehaugh", "Neighbourhood Watch Committee", "Supercalifragilistic"];
-        t.v.set_mail(names.iter().enumerate().map(|(n, w)| Mail { key: format!("k{n}"), name: w.to_string(), lines: vec!["x".into()], ids: vec![], time: 0 }).collect());
+        t.v.set_mail(
+            names
+                .iter()
+                .enumerate()
+                .map(|(n, w)| Mail { key: format!("k{n}"), name: w.to_string(), lines: vec!["x".into()], ids: vec![], time: 0 })
+                .collect(),
+        );
         t.run(20.);
         for o in &t.v.ones {
             assert!(o.half * 2. <= trees::fits(o.swim.kind.behind()) + 1.5, "{} is {} wide", o.name, o.half * 2.);
@@ -2417,7 +2435,9 @@ mod tests {
     #[test]
     fn only_so_many_at_once() {
         let mut t = Test::new(World::Deep, 0);
-        t.v.set_mail((0..20).map(|n| Mail { key: format!("k{n}"), name: format!("Person {n}"), lines: vec!["x".into()], ids: vec![], time: n }).collect());
+        t.v.set_mail(
+            (0..20).map(|n| Mail { key: format!("k{n}"), name: format!("Person {n}"), lines: vec!["x".into()], ids: vec![], time: n }).collect(),
+        );
         t.run(8.);
         assert_eq!(MOST, t.v.ones.len());
         assert!(t.says("+12 more") && t.v.learned);
@@ -2634,5 +2654,75 @@ mod tests {
             assert!(t.v.t < 60. && t.v.next_flash < t.v.t + 30.);
             assert!(t.v.ones.iter().all(|o| o.swim.t < ROUND));
         }
+    }
+
+    /// Draws everything as large as it ever gets, on a screen of 2880 by 1800, and checks that every picture has at least
+    /// one dot of its own for each of the screen's. Stood upright, what fills the screen is brought closer until it does, so
+    /// there it's only shown how close each comes. art/audit.py runs this and shows the list.
+    #[test]
+    fn every_picture_is_as_sharp_as_the_screen() {
+        let mut short = vec![];
+        for (w, h) in [(2880., 1800.), (1800., 2880.)] {
+            let mut largest: std::collections::BTreeMap<Pic, (f32, f32)> = Default::default();
+            let mut keep = |t: &Test| {
+                for (p, v) in &t.c.largest {
+                    let was = largest.entry(*p).or_default();
+                    *was = (was.0.max(v.0), was.1.max(v.1));
+                }
+            };
+            for world in World::ALL {
+                let mut t = Test::new(world, 0);
+                t.c.measure = true;
+                t.v.resize(w, h);
+                let kinds = world.kinds();
+                // Six people, each something else, and as close as they can be asked to come.
+                t.change(|l| {
+                    for (n, k) in kinds.iter().enumerate() {
+                        let mut p = crate::look::Person { name: format!("P{n}"), near: 1, ..Default::default() };
+                        p.set(*k);
+                        l.who.insert(format!("k{n}"), p);
+                    }
+                    l.pulse = Pulse::Off;
+                });
+                t.v.set_mail(
+                    (0..6).map(|n| Mail { key: format!("k{n}"), name: format!("P{n}"), lines: vec!["x".into()], ids: vec![], time: n }).collect(),
+                );
+                t.run(60.);
+                for _ in 0..6 {
+                    t.v.turn_page(1, t.now);
+                    t.run(4.);
+                }
+                t.v.back(t.now);
+                t.run(3.);
+                keep(&t);
+            }
+            // The numbers, as big as they'll go, in each thickness.
+            for weight in [200, 300, 400, 500] {
+                for minute in 0..60 {
+                    let mut t = Test::new(World::Deep, 0);
+                    t.c.measure = true;
+                    t.v.resize(w, h);
+                    t.now += minute as f64 * 73. * 60.;
+                    t.change(|l| l.set_own(|o| (o.weight, o.size) = (weight, SIZES.1)));
+                    t.run(2.);
+                    keep(&t);
+                }
+            }
+            for (p, (wide, high)) in &largest {
+                let upright = h > w;
+                let (w, h) = crate::pics::size(*p);
+                let least = (w as f32 / wide.max(1.)).min(h as f32 / high.max(1.));
+                println!(
+                    "AUDIT {} {} {w} {h} {wide:.0} {high:.0} {least:.2} {}",
+                    if upright { "upright" } else { "flat" },
+                    crate::pics::name(*p),
+                    if crate::pics::ours(*p) { "laptop" } else { "phone" }
+                );
+                if least < 0.995 && !upright {
+                    short.push(format!("{} is only {least:.2}", crate::pics::name(*p)));
+                }
+            }
+        }
+        assert!(short.is_empty(), "{short:#?}");
     }
 }

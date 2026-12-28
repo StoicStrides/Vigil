@@ -88,7 +88,7 @@ pub struct Person {
     pub name: String,
     pub hidden: bool,
     /// Which creature they are in each kind of place, in the same order as the places.
-    kinds: [Option<Kind>; 6],
+    pub(crate) kinds: [Option<Kind>; 6],
     /// Their own colour, or their creature's.
     pub ink: Option<u32>,
     /// -1 for far away, 0 for as usual, and 1 for close.

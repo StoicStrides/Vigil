@@ -15,6 +15,11 @@ pub fn name(p: Pic) -> &'static str {
     FILES[p.0 as usize].0
 }
 
+/// How many dots across and down it was painted.
+pub fn size(p: Pic) -> (u32, u32) {
+    image_webp::WebPDecoder::new(std::io::Cursor::new(FILES[p.0 as usize].1)).map_or((0, 0), |d| d.dimensions())
+}
+
 /// Whether it was painted again for this screen, rather than being the phone's.
 pub fn ours(p: Pic) -> bool {
     FILES[p.0 as usize].2

@@ -21,6 +21,7 @@ fn main() {
             }
         }
     };
+    println!("cargo:rerun-if-changed={}", here.join("assets").display());
     // Whatever has been painted again for this screen comes first, and the phone's fill in the rest.
     for name in ["art", "clock", "forest", "moth", "pond", "scene", "storm"] {
         for (dir, ours) in [(here.join("assets").join(name), true), (phone.join("assets").join(name), false)] {

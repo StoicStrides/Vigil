@@ -22,7 +22,7 @@ jobs:
           - { name: x64, on: windows-latest, target: x86_64-pc-windows-msvc }
     name: Build for ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
@@ -65,7 +65,7 @@ jobs:
         shell: powershell
         run: |
           Add-Type -AssemblyName System.Drawing
-          foreach ($f in @(Get-ChildItem live/*.png) + @(Get-ChildItem shots/ocean.png, shots/orbit.png, shots/hole.png, shots/forest.png, shots/forest-settings.png)) {
+          foreach ($f in @(Get-ChildItem live/*.png) + @(Get-ChildItem shots/ocean.png, shots/hole.png, shots/forest.png, shots/great.png, shots/koi.png, shots/gale-lit-0.png, shots/edit-1.png, shots/setup.png)) {
             $b = [System.Drawing.Image]::FromFile($f.FullName); $w = 720; $s = New-Object System.Drawing.Bitmap $b, $w, ([int]($b.Height * $w / $b.Width)); $m = New-Object IO.MemoryStream; $s.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
             $t = [Convert]::ToBase64String($m.ToArray()); for ($i = 0; $i -lt $t.Length; $i += 8000) { "PICTURE $($f.BaseName) " + $t.Substring($i, [Math]::Min(8000, $t.Length - $i)) } }
       - uses: actions/upload-artifact@v4

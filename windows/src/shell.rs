@@ -1390,12 +1390,12 @@ impl Shell {
             format!("graphics {}", g.map_or("none", |g| &g.name)),
             format!("pictures {:.0} MB", g.map_or(0., Gpu::weight)),
             format!("size {} x {}, {} dots to a unit, {} Hz", self.size.0, self.size.1, self.dots, self.hertz),
-            format!("scene {}", self.view.look.world.scene().id),
+            format!("scene {}, moved {:?}, size {}, being changed {}", self.view.look.world.scene().id, (self.view.look.own().x, self.view.look.own().y), self.view.look.own().size, self.edit.open),
             format!("drawn {} in {:.1} s, and now {} times a second", self.drawn, self.now(), self.pace),
             format!("processor {:.2} s", s(used.2) + s(used.3)),
             format!("notifications allowed {}, waiting {}, asked {} times, first heard of one after {:.1} s", self.found.allowed, self.found.notes.len(), self.inbox.as_ref().map_or(0, |i| i.found().asked), self.heard.unwrap_or(-1.)),
             format!("light sensor {}", self.light.is_some()),
-            format!("battery {}, saving {}, percent {:?}", self.power.battery, self.power.saving, self.power.percent),
+            format!("battery {}, saving {}, percent {:?}, shown as {:?}", self.power.battery, self.power.saving, self.power.percent, charge()),
             format!("in front {}, keeping the screen on {}", self.front, self.awake),
         ];
         let _ = std::fs::write(file, lines.join("\r\n") + "\r\n");
