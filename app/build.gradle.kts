@@ -55,6 +55,8 @@ kotlin {
 // The app itself uses no libraries at all, only Android and Kotlin.
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    // Android has this built in. Tests run without Android, so they need it from somewhere.
+    testImplementation("org.json:json:20240303")
 }
 
 apply(from = rootProject.file("gradle/privacy.gradle.kts"))

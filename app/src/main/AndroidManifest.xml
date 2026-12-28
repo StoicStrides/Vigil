@@ -36,6 +36,17 @@
                 <action android:name="android.service.notification.action.NOTIFICATION_LISTENER_SETTINGS" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <!-- A set-up from another device, opened or shared from Filex or a file manager. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
         </activity>
 
         <activity
@@ -49,6 +60,13 @@
             android:taskAffinity="app.vigil.clock"
             android:theme="@style/Vigil.Clock"
             android:turnScreenOn="true" />
+
+        <!-- Hands your set-up to the app that you choose to send it with. -->
+        <provider
+            android:name=".SendProvider"
+            android:authorities="${applicationId}.send"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <service
             android:name=".Listener"

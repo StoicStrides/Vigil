@@ -103,7 +103,10 @@ class Store private constructor(private val prefs: SharedPreferences) {
 
     /** The same person is always the same creature. Somebody new gets whichever is used least. */
     fun creature(key: String, name: String, h: Habitat): Kind? {
-        val w = who(); val p = w.optJSONObject(key); if (p?.optBoolean("hidden") == true) return null
+        val w = who()
+        // Somebody that another device knew already, writing to this one for the first time.
+        if (!w.has(key)) w.optJSONObject(Kit.waiting(name))?.let { w.remove(Kit.waiting(name)); w.put(key, it); prefs.edit().putString("who", w.toString()).apply() }
+        val p = w.optJSONObject(key); if (p?.optBoolean("hidden") == true) return null
         val kinds = Kind.entries.filter { it.habitat == h }; kinds.firstOrNull { it.id == p?.optString(h.name) }?.let { return it }
         val used = w.keys().asSequence().map { w.getJSONObject(it).optString(h.name) }.groupingBy { it }.eachCount()
         return kinds.minBy { used[it.id] ?: 0 }.also { setWho(key, name, h, it.id) }
@@ -127,6 +130,20 @@ class Store private constructor(private val prefs: SharedPreferences) {
     fun time(name: String, from: Int) = keep(looks().map { if (it.name == name) Saved(it.name, from, it.all) else it })
     /** Puts on the look that starts at this hour, if one does. */
     fun onTheHour(hour: Int) { looks().firstOrNull { it.from == hour && it.name != wearing }?.let(::wear) }
+
+    // The whole set-up, for other devices and for backups
+
+    /** When anything that belongs to the set-up was last changed here, in milliseconds. */
+    val changed get() = prefs.getLong("changed", 0)
+    private val noting = SharedPreferences.OnSharedPreferenceChangeListener { p, k -> if (k != null && (Kit.known(k) || k == "looks")) p.edit().putLong("changed", System.currentTimeMillis()).apply() }.also { prefs.registerOnSharedPreferenceChangeListener(it) }
+    /** Where backups go besides the ones Vigil keeps for itself, or nothing. */
+    var folder by text("folder", "")
+    fun kit(people: Boolean = true) = Kit.write(prefs.all, "phone", System.currentTimeMillis(), people)
+    fun take(p: Kit.Pack, whole: Boolean) {
+        val new = Kit.merge(prefs.all, p, whole); val e = prefs.edit(); for (k in prefs.all.keys) if (k !in new) e.remove(k)
+        for ((k, v) in new) when (v) { is Boolean -> e.putBoolean(k, v); is Int -> e.putInt(k, v); is Long -> e.putLong(k, v); is Float -> e.putFloat(k, v); is String -> e.putString(k, v) }
+        e.apply()
+    }
 
     fun listen(l: SharedPreferences.OnSharedPreferenceChangeListener) = prefs.registerOnSharedPreferenceChangeListener(l)
     fun ignore(l: SharedPreferences.OnSharedPreferenceChangeListener) = prefs.unregisterOnSharedPreferenceChangeListener(l)

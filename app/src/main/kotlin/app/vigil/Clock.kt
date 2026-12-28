@@ -104,7 +104,7 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
         shine()
     }
 
-    fun stop() { change(false); sensors.unregisterListener(this); removeCallbacks(settle); runCatching { context.unregisterReceiver(battery) }; Session.end(store) }
+    fun stop() { change(false); Backups.daily(context); sensors.unregisterListener(this); removeCallbacks(settle); runCatching { context.unregisterReceiver(battery) }; Session.end(store) }
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) {
