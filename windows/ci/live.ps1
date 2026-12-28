@@ -34,11 +34,12 @@ Settings "scene=ocean`ndim=never`nawake=always`n"
 Run 'resting' 150 @() { Start-Sleep 20; Look-At 'resting' }
 $t = Get-Content (Join-Path $Out 'resting.txt') -Raw
 if ($t -notmatch 'and now 0 times a second') { $bad += "it never rests" }
+if ($t -notmatch 'in front true, keeping the screen on true') { $bad += "it thinks that it's behind something" }
 
 # This server's copy of Windows starts with notifications kept from every app. On anybody's own computer it's the switch in Settings.
 $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\userNotificationListener'
 if ((Get-CimInstance Win32_OperatingSystem).Caption -match 'Server') { New-Item $k -Force | Out-Null; Set-ItemProperty $k Value Allow }
-Run 'arriving' 40 @() { Start-Sleep 12; Toast 'Alex' 'Are you still up for Thursday?'; Start-Sleep 9; Look-At 'arriving' }
+Run 'arriving' 40 @() { Start-Sleep 12; "Sent after $([math]::Round(((Get-Date) - $p.StartTime).TotalSeconds, 1)) s"; Toast 'Alex' 'Are you still up for Thursday?'; Start-Sleep 9; Look-At 'arriving' }
 $t = Get-Content (Join-Path $Out 'arriving.txt') -Raw
 if ($t -notmatch 'allowed true, waiting [1-9]') { $bad += "it didn't hear about a notification" }
 
@@ -47,7 +48,7 @@ Settings "scene=deep`ndim=never`nawake=always`n"
 Run 'behind' 25 @('--demo') { Start-Sleep 12; $script:n = Start-Process notepad -PassThru; Start-Sleep 6; Look-At 'behind' }
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 $t = Get-Content (Join-Path $Out 'behind.txt') -Raw
-if ($t -match 'in front True|in front true') { "NOTE: Windows didn't put the other app in front, so this says nothing" } elseif ($t -notmatch 'now 0 times a second' -or $t -notmatch 'screen on false') { $bad += "it carries on behind another app" }
+if ($t -match 'in front true') { $bad += "it didn't notice another app" } elseif ($t -notmatch 'now 0 times a second' -or $t -notmatch 'screen on false') { $bad += "it carries on behind another app" }
 
 foreach ($s in 'orbit', 'hole', 'forest') { Settings "scene=$s`ndim=never`n"; Run "live-$s" 14 @('--demo') { Start-Sleep 9; Look-At "live-$s" } }
 if ($bad) { $bad | ForEach-Object { "::error::$_" }; exit 1 }

@@ -35,11 +35,14 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const NAME: PCWSTR = w!("StoicStrides.Vigil");
+/// Where Windows keeps the list of what starts along with it.
+const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const OPEN: u32 = WM_APP + 1;
 const MAIL: u32 = WM_APP + 2;
 const PICTURE: u32 = WM_APP + 3;
 const LUX: u32 = WM_APP + 4;
 const TRAY: u32 = WM_APP + 5;
+const LEAVE: u32 = WM_APP + 6;
 /// How long the settings stay open if nobody touches them, so that they never wear the screen.
 const PANEL: f64 = 180.;
 
@@ -131,6 +134,8 @@ struct Shell {
     trayed: bool,
     began: Option<(f64, Option<u8>, bool)>,
     pub drawn: usize,
+    /// When it first heard of a notification, for the self-check.
+    heard: Option<f64>,
     quit: bool,
 }
 
@@ -255,6 +260,7 @@ pub fn run(orders: Orders) -> Result<()> {
             trayed: false,
             began: None,
             drawn: 0,
+            heard: None,
             quit: false,
         };
         let ft = GetSystemTimeAsFileTime();
@@ -360,6 +366,7 @@ unsafe extern "system" fn hear(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT
         WM_CLOSE => push(Event::Close),
         WM_ENDSESSION if a.0 != 0 => push(Event::Quit),
         OPEN => push(Event::Open),
+        LEAVE => push(Event::Quit),
         MAIL => push(Event::Mail),
         PICTURE => push(Event::Picture),
         LUX => push(Event::Lux(f32::from_bits(a.0 as u32))),
@@ -429,6 +436,44 @@ fn built_in(m: HMONITOR) -> Option<bool> {
     }
 }
 
+/// Whether one window is in front of another. Windows doesn't always let an app that opens by itself be the one in use, so
+/// whichever app was being used before could still be, somewhere behind the clock.
+fn over(front: HWND, clock: HWND) -> bool {
+    let mut w = unsafe { GetWindow(clock, GW_HWNDPREV) };
+    while let Ok(above) = w {
+        if above == front {
+            return true;
+        }
+        w = unsafe { GetWindow(above, GW_HWNDPREV) };
+    }
+    false
+}
+
+/// For when it's being uninstalled: closes it, and takes away everything that it ever wrote down.
+pub fn goodbye() {
+    unsafe {
+        if let Ok(w) = FindWindowW(NAME, None) {
+            let _ = PostMessageW(Some(w), LEAVE, WPARAM(0), LPARAM(0));
+            for _ in 0..30 {
+                if !IsWindow(Some(w)).as_bool() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, RUN, None, KEY_SET_VALUE, &mut k).is_ok() {
+            let _ = RegDeleteValueW(k, w!("Vigil"));
+            let _ = RegCloseKey(k);
+        }
+    }
+    let f = file();
+    let _ = std::fs::remove_file(f.with_extension("new"));
+    let _ = std::fs::remove_file(&f);
+    // This only works if there's nothing else in there.
+    let _ = f.parent().map(std::fs::remove_dir);
+}
+
 impl Shell {
     fn now(&self) -> f64 {
         self.start.elapsed().as_secs_f64()
@@ -459,6 +504,10 @@ impl Shell {
         self.fit();
         unsafe {
             let _ = ShowWindow(self.window, SW_SHOW);
+            // Up to the very top for a moment, and then an ordinary window again, so other apps can still go in front of it.
+            for top in [HWND_TOPMOST, HWND_NOTOPMOST] {
+                let _ = SetWindowPos(self.window, Some(top), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
             let _ = SetForegroundWindow(self.window);
         }
         self.listen();
@@ -608,7 +657,7 @@ impl Shell {
         unsafe {
             let f = GetForegroundWindow();
             let here = MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST);
-            self.front = f.is_invalid() || f == self.window || MonitorFromWindow(f, MONITOR_DEFAULTTONEAREST) != here;
+            self.front = f.is_invalid() || f == self.window || MonitorFromWindow(f, MONITOR_DEFAULTTONEAREST) != here || !over(f, self.window);
         }
         if was != self.front {
             self.view.wake();
@@ -673,7 +722,7 @@ impl Shell {
         let on = self.view.look.idle > 0;
         unsafe {
             let mut k = HKEY::default();
-            if RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), None, KEY_SET_VALUE, &mut k).is_ok() {
+            if RegCreateKeyW(HKEY_CURRENT_USER, RUN, &mut k).is_ok() {
                 if let (true, Ok(exe)) = (on, std::env::current_exe()) {
                     let line: Vec<u8> = format!("\"{}\" --wait\0", exe.display()).encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
                     let _ = RegSetValueExW(k, w!("Vigil"), None, REG_SZ, Some(&line));
@@ -889,6 +938,9 @@ impl Shell {
                 if let Some(i) = &self.inbox {
                     let was = self.found.allowed;
                     self.found = i.found();
+                    if !self.found.notes.is_empty() {
+                        self.heard = self.heard.or(Some(now));
+                    }
                     self.stale |= was != self.found.allowed;
                 }
                 self.post();
@@ -1155,7 +1207,7 @@ impl Shell {
             format!("scene {}", self.view.look.world.scene().id),
             format!("drawn {} in {:.1} s, and now {} times a second", self.drawn, self.now(), self.pace),
             format!("processor {:.2} s", s(used.2) + s(used.3)),
-            format!("notifications allowed {}, waiting {}, asked {} times", self.found.allowed, self.found.notes.len(), self.inbox.as_ref().map_or(0, |i| i.found().asked)),
+            format!("notifications allowed {}, waiting {}, asked {} times, first heard of one after {:.1} s", self.found.allowed, self.found.notes.len(), self.inbox.as_ref().map_or(0, |i| i.found().asked), self.heard.unwrap_or(-1.)),
             format!("light sensor {}", self.light.is_some()),
             format!("battery {}, saving {}, percent {:?}", self.power.battery, self.power.saving, self.power.percent),
             format!("in front {}, keeping the screen on {}", self.front, self.awake),

@@ -4,6 +4,7 @@
 //!     Vigil.exe --wait                 waits to be needed, if that's switched on in its settings
 //!     Vigil.exe --demo                 opens it with examples
 //!     Vigil.exe --check FILE SECONDS   runs for a while, then writes down how it went
+//!     Vigil.exe --goodbye              takes away its settings, for the uninstaller
 //!     Vigil.exe --shots FOLDER [WIDE HIGH]  saves a picture of every screen
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -20,6 +21,10 @@ fn main() {
             let _ = std::fs::write(folder.join("failed.txt"), format!("{e:?}"));
             std::process::exit(1);
         }
+        return;
+    }
+    if has("--goodbye") {
+        shell::goodbye();
         return;
     }
     let check = after("--check", 1).map(|f| (f.into(), after("--check", 2).and_then(|s| s.parse().ok()).unwrap_or(10.)));
