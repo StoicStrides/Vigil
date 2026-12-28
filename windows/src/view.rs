@@ -559,6 +559,7 @@ impl View {
     pub fn forget_words(&mut self) {
         self.page = None;
         self.stale = true;
+        self.ones.iter_mut().for_each(|o| o.named = false);
     }
     pub fn is_reading(&self) -> bool {
         self.reading.is_some()

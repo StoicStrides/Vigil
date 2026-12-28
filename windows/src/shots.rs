@@ -171,6 +171,7 @@ pub fn take(folder: &Path, w: u32, h: u32, only: Option<&str>) -> Result<()> {
         let more = s.visitor.unwrap_or(3.);
         let end = t + more;
         let mut first = true;
+        let mut nobody = crate::paper::Nothing::default();
         while t < end {
             let was = t;
             t += step;
@@ -189,9 +190,12 @@ pub fn take(folder: &Path, w: u32, h: u32, only: Option<&str>) -> Result<()> {
                 v.forget_words();
             }
             if !real {
-                v.draw(&mut crate::paper::Nothing::default(), t, &clock);
-                e.draw(&mut crate::paper::Nothing::default(), size, dots, v.k, &v.look, &facts, 0., step as f32);
-                p.draw(&mut crate::paper::Nothing::default(), size, dots, v.k, &v.look, &facts, 0., step as f32);
+                if nobody.drawn == 0 {
+                    v.forget_words();
+                }
+                v.draw(&mut nobody, t, &clock);
+                e.draw(&mut nobody, size, dots, v.k, &v.look, &facts, 0., step as f32);
+                p.draw(&mut nobody, size, dots, v.k, &v.look, &facts, 0., step as f32);
                 continue;
             }
             g.begin(v.k)?;
