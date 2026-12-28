@@ -1,0 +1,38 @@
+//! Vigil for Windows.
+//!
+//!     Vigil.exe                        opens the clock
+//!     Vigil.exe --wait                 waits to be needed, if that's switched on in its settings
+//!     Vigil.exe --demo                 opens it with examples
+//!     Vigil.exe --check FILE SECONDS   runs for a while, then writes down how it went
+//!     Vigil.exe --shots FOLDER [WIDE HIGH]  saves a picture of every screen
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(windows)]
+fn main() {
+    use vigil::{shell, shots};
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let after = |name: &str, n: usize| args.iter().position(|a| a == name).and_then(|i| args.get(i + n)).cloned();
+    let has = |name: &str| args.iter().any(|a| a == name);
+    if let Some(folder) = after("--shots", 1) {
+        let size = |n, or| after("--shots", n).and_then(|v| v.parse().ok()).unwrap_or(or);
+        let folder = std::path::PathBuf::from(folder);
+        if let Err(e) = shots::take(&folder, size(2, 2880), size(3, 1800)) {
+            let _ = std::fs::write(folder.join("failed.txt"), format!("{e:?}"));
+            std::process::exit(1);
+        }
+        return;
+    }
+    let check = after("--check", 1).map(|f| (f.into(), after("--check", 2).and_then(|s| s.parse().ok()).unwrap_or(10.)));
+    let quiet = check.is_some() || has("--wait");
+    if let Err(e) = shell::run(shell::Orders { wait: has("--wait"), check, demo: has("--demo") }) {
+        if !quiet {
+            shell::sorry(&e);
+        }
+        std::process::exit(1);
+    }
+}
+
+#[cfg(not(windows))]
+fn main() {
+    println!("This only runs on Windows. Everything that isn't about Windows can be tested here with cargo test.");
+}

@@ -13,20 +13,109 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  probe:
+  build:
     strategy:
       fail-fast: false
       matrix:
-        on: [windows-11-arm, windows-latest]
+        include:
+          - { name: ARM64, on: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { name: x64, on: windows-latest, target: x86_64-pc-windows-msvc }
+    name: Build for ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows
+    env:
+      VIGIL_BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: How everything moves, and what it remembers
+        run: cargo test --locked --lib --target ${{ matrix.target }}
+      - name: Build it
+        run: |
+          cargo build --locked --release --target ${{ matrix.target }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item out -ItemType Directory -Force | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/Vigil.exe out/
+      # Fails if any code could open a connection, or if a library has been added.
+      - name: It still can't go online
+        run: python ci/check.py out/Vigil.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: "exe-${{ matrix.name }}", path: windows/out/Vigil.exe }
+      - name: Take a picture of every screen
+        run: |
+          New-Item shots -ItemType Directory -Force | Out-Null
+          $p = Start-Process out/Vigil.exe -ArgumentList '--shots', 'shots', 2880, 1800 -Wait -PassThru
+          Get-Content shots/*.txt
+          if ($p.ExitCode) { throw "It couldn't: $($p.ExitCode)" }
+          Add-Type -AssemblyName System.Drawing
+          foreach ($f in Get-ChildItem shots/*.bmp) { $b = [System.Drawing.Image]::FromFile($f.FullName); $b.Save($f.FullName -replace 'bmp$', 'png'); $b.Dispose(); Remove-Item $f }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "shots-${{ matrix.name }}", path: windows/shots, if-no-files-found: ignore }
+      - name: Use it like a person would
+        shell: powershell
+        run: ci/live.ps1 -Exe out/Vigil.exe -Out live
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "live-${{ matrix.name }}", path: windows/live, if-no-files-found: ignore }
+
+  installer:
+    needs: build
+    runs-on: windows-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - shell: powershell
-        run: windows/ci/probe.ps1
-      - shell: powershell
-        env: { VIGIL_ALLOW: 1 }
-        run: windows/ci/probe.ps1
-      - shell: powershell
-        env: { VIGIL_ALLOW: 2 }
-        run: windows/ci/probe.ps1
+      - uses: actions/download-artifact@v4
+        with: { pattern: "exe-*", path: exe }
+      - shell: pwsh
+        working-directory: windows
+        run: |
+          $wix = (Get-ChildItem 'C:\Program Files (x86)\WiX Toolset v3*\bin' | Select-Object -First 1).Parent.FullName + '\bin'
+          if (-not (Test-Path "$wix\candle.exe")) { $wix = (Get-Item 'C:\Program Files (x86)\WiX Toolset v3*\bin').FullName }
+          $licence = (Get-ChildItem ../licences -File | Select-Object -First 1).FullName
+          foreach ($a in 'ARM64', 'x64') {
+            & "$wix\candle.exe" -nologo -arch $a.ToLower() "-dVersion=0.1.${{ github.run_number }}" "-dExe=../exe/exe-$a/Vigil.exe" "-dLicence=$licence" -o "$a.wixobj" installer.wxs
+            if ($LASTEXITCODE) { exit 1 }
+            & "$wix\light.exe" -nologo -sice:ICE38 -sice:ICE64 -sice:ICE91 -sice:ICE61 -sw1076 "$a.wixobj" -o "Vigil-Setup-$a.msi"
+            if ($LASTEXITCODE) { exit 1 }
+          }
+      - uses: actions/upload-artifact@v4
+        with: { name: Vigil-Windows-ARM64, path: windows/Vigil-Setup-ARM64.msi }
+      - uses: actions/upload-artifact@v4
+        with: { name: Vigil-Windows-x64, path: windows/Vigil-Setup-x64.msi }
+
+  # Installs it the way a person would, makes sure that it runs, and takes it away again.
+  install:
+    needs: installer
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ARM64, on: windows-11-arm }
+          - { name: x64, on: windows-latest }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: "Vigil-Windows-${{ matrix.name }}" }
+      - shell: pwsh
+        run: |
+          $msi = "Vigil-Setup-${{ matrix.name }}.msi"
+          function Installer($how) { $p = Start-Process msiexec -ArgumentList "$how $msi /qn /l*v install.log" -Wait -PassThru; if ($p.ExitCode) { Get-Content install.log -Tail 40; throw "$how failed: $($p.ExitCode)" } }
+          Installer '/i'
+          $exe = "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe"
+          if (-not (Test-Path $exe)) { throw "It isn't at $exe" }
+          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Vigil.lnk"
+          (Get-Item $exe).VersionInfo | Format-List ProductName, ProductVersion, FileDescription
+          # Opening by itself, which adds it to what starts with Windows.
+          New-Item "$env:LOCALAPPDATA\Vigil" -ItemType Directory -Force | Out-Null; Set-Content "$env:LOCALAPPDATA\Vigil\settings.txt" 'idle=5'
+          Start-Process $exe -ArgumentList "--check $PWD\installed.txt 8" -Wait; Get-Content installed.txt
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          (Get-ItemProperty $run).Vigil
+          if (-not (Get-ItemProperty $run).Vigil) { throw "It wouldn't start with Windows" }
+          Installer '/x'
+          if (Test-Path $exe) { throw 'It was left behind' }
+          if ((Get-ItemProperty $run).Vigil) { throw 'It would still start with Windows' }

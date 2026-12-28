@@ -1,0 +1,1171 @@
+//! The window, and everything about being a good guest on somebody's laptop: when to draw, when to stop, when to keep the
+//! screen on, and when to open or close by itself.
+
+use crate::gpu::Gpu;
+use crate::inbox::{Found, Inbox};
+use crate::look::Look;
+use crate::mail;
+use crate::panel::{Do, Facts, Panel};
+use crate::room::{self, Power, Room};
+use crate::view::{Ask, Now, View};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::time::Instant;
+use windows::core::*;
+use windows::Devices::Sensors::{LightSensor, LightSensorReadingChangedEventArgs};
+use windows::Foundation::TypedEventHandler;
+use windows::Win32::Foundation::*;
+use windows::Win32::Globalization::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::*;
+use windows::Win32::System::Registry::*;
+use windows::Win32::System::RemoteDesktop::*;
+use windows::Win32::System::SystemInformation::*;
+use windows::Win32::System::SystemServices::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+use windows::Win32::UI::Controls::*;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::Pointer::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+const NAME: PCWSTR = w!("StoicStrides.Vigil");
+const OPEN: u32 = WM_APP + 1;
+const MAIL: u32 = WM_APP + 2;
+const PICTURE: u32 = WM_APP + 3;
+const LUX: u32 = WM_APP + 4;
+const TRAY: u32 = WM_APP + 5;
+/// How long the settings stay open if nobody touches them, so that they never wear the screen.
+const PANEL: f64 = 180.;
+
+#[derive(Debug, Clone, Copy)]
+enum Event {
+    Press(f32, f32),
+    Move(f32, f32),
+    Lift,
+    Forget,
+    /// The mouse moved with nothing pressed.
+    Hover(f32, f32),
+    Wheel(f32),
+    Key(u16, bool),
+    Size(u32, u32),
+    Fit,
+    Front,
+    Display(bool),
+    Locked(bool),
+    Power,
+    Time,
+    Lux(f32),
+    Mail,
+    Picture,
+    Open,
+    Close,
+    Tray,
+    Idle,
+    Quit,
+}
+
+#[derive(Default)]
+struct Post {
+    events: VecDeque<Event>,
+    /// The one finger, pen or mouse button that's being followed.
+    finger: Option<u32>,
+    hidden: bool,
+}
+thread_local! {
+    // What Windows says is only written down here, and dealt with once it has finished saying it.
+    static POST: RefCell<Post> = RefCell::default();
+}
+fn push(e: Event) {
+    POST.with_borrow_mut(|p| p.events.push_back(e));
+}
+
+/// What it was asked to do when it was started.
+#[derive(Default, Clone, Debug)]
+pub struct Orders {
+    /// Starts by the clock at the bottom of the screen, and doesn't open yet.
+    pub wait: bool,
+    /// Runs for this many seconds, then writes down how it went and stops.
+    pub check: Option<(PathBuf, f64)>,
+    pub demo: bool,
+}
+
+struct Shell {
+    window: HWND,
+    view: View,
+    panel: Panel,
+    gpu: Option<Gpu>,
+    inbox: Option<Inbox>,
+    found: Found,
+    start: Instant,
+    file: PathBuf,
+    saved: String,
+    save_at: Option<f64>,
+
+    size: (u32, u32),
+    dots: f32,
+    hertz: f32,
+    shown: bool,
+    /// Whether it's the app being used on its screen, rather than behind another one.
+    front: bool,
+    display: bool,
+    locked: bool,
+    power: Power,
+    awake: bool,
+    room: Room,
+    light: Option<(LightSensor, i64)>,
+    pace: i32,
+    stale: bool,
+    last: f64,
+    /// Opened by itself, so the keyboard or the mouse puts it away again.
+    alone: bool,
+    mouse: Option<(f32, f32)>,
+    moved: f64,
+    in_panel: bool,
+    clock24: bool,
+    trayed: bool,
+    began: Option<(f64, Option<u8>, bool)>,
+    pub drawn: usize,
+    quit: bool,
+}
+
+/// Whether the clock here goes up to 24.
+fn day() -> bool {
+    let mut b = [0u16; 80];
+    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SSHORTTIME, Some(&mut b)) };
+    n <= 0 || String::from_utf16_lossy(&b[..n as usize - 1]).contains('H')
+}
+
+pub fn clock(day: bool) -> Now {
+    let (st, ft) = unsafe { (GetLocalTime(), GetSystemTimeAsFileTime()) };
+    let ticks = (ft.dwHighDateTime as u64) << 32 | ft.dwLowDateTime as u64;
+    let minute = (ticks as f64 / 1e7 - 11_644_473_600.) / 60.;
+    let mut b = [0u16; 120];
+    let n = unsafe { GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), Some(&st), w!("dddd d MMMM"), Some(&mut b), PCWSTR::null()) };
+    let date = String::from_utf16_lossy(&b[..(n as usize).saturating_sub(1)]);
+    let text = if day { format!("{:02}:{:02}", st.wHour, st.wMinute) } else { format!("{}:{:02}", (st.wHour + 11) % 12 + 1, st.wMinute) };
+    Now { minute, text, date }
+}
+
+fn power() -> Power {
+    let mut s = SYSTEM_POWER_STATUS::default();
+    if unsafe { GetSystemPowerStatus(&mut s) }.is_err() {
+        return Power::default();
+    }
+    Power { battery: s.ACLineStatus == 0, saving: s.SystemStatusFlag == 1, percent: (s.BatteryLifePercent <= 100).then_some(s.BatteryLifePercent) }
+}
+
+/// Where the settings are kept. It's outside the folder that the program's in, so a new version finds them again.
+fn file() -> PathBuf {
+    let home = std::env::var_os("VIGIL_HOME").or_else(|| std::env::var_os("LOCALAPPDATA")).unwrap_or_default();
+    PathBuf::from(home).join("Vigil").join("settings.txt")
+}
+
+pub fn run(orders: Orders) -> Result<()> {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        // Only one at a time. A second one just brings the first to the front.
+        let _one = CreateMutexW(None, true, w!("StoicStrides.Vigil.One"))?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            if let Ok(w) = FindWindowW(NAME, None) {
+                let mut id = 0;
+                GetWindowThreadProcessId(w, Some(&mut id));
+                let _ = AllowSetForegroundWindow(id);
+                if !orders.wait {
+                    let _ = PostMessageW(Some(w), OPEN, WPARAM(0), LPARAM(0));
+                }
+            }
+            return Ok(());
+        }
+        let _ = EnableMouseInPointer(true);
+        let module = GetModuleHandleW(None)?;
+        let icon = LoadIconW(Some(module.into()), PCWSTR(1 as _)).unwrap_or_default();
+        let class = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(hear),
+            hInstance: module.into(),
+            hIcon: icon,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+            lpszClassName: NAME,
+            ..Default::default()
+        };
+        RegisterClassExW(&class);
+        let window = CreateWindowExW(WS_EX_APPWINDOW, NAME, w!("Vigil"), WS_POPUP, 0, 0, 800, 500, None, None, Some(module.into()), None)?;
+        for f in [
+            FEEDBACK_TOUCH_CONTACTVISUALIZATION,
+            FEEDBACK_PEN_BARRELVISUALIZATION,
+            FEEDBACK_PEN_TAP,
+            FEEDBACK_PEN_DOUBLETAP,
+            FEEDBACK_PEN_PRESSANDHOLD,
+            FEEDBACK_PEN_RIGHTTAP,
+            FEEDBACK_TOUCH_TAP,
+            FEEDBACK_TOUCH_DOUBLETAP,
+            FEEDBACK_TOUCH_PRESSANDHOLD,
+            FEEDBACK_TOUCH_RIGHTTAP,
+            FEEDBACK_GESTURE_PRESSANDTAP,
+        ] {
+            // Windows' own ripples and squares would be the brightest things on the screen.
+            let _ = SetWindowFeedbackSetting(window, f, 0, 4, Some(&0i32 as *const _ as _));
+        }
+        for about in [GUID_CONSOLE_DISPLAY_STATE, GUID_ACDC_POWER_SOURCE, GUID_POWER_SAVING_STATUS] {
+            let _ = RegisterPowerSettingNotification(HANDLE(window.0), &about, DEVICE_NOTIFY_WINDOW_HANDLE);
+        }
+        let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
+        let _ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(front), 0, 0, WINEVENT_OUTOFCONTEXT);
+
+        let file = file();
+        let saved = std::fs::read_to_string(&file).unwrap_or_default();
+        let mut s = Shell {
+            window,
+            view: View::new(Look::load(&saved)),
+            panel: Panel::default(),
+            gpu: None,
+            inbox: None,
+            found: Found { allowed: true, ..Found::default() },
+            start: Instant::now(),
+            file,
+            saved,
+            save_at: None,
+            size: (0, 0),
+            dots: 1.,
+            hertz: 60.,
+            shown: false,
+            front: true,
+            display: true,
+            locked: false,
+            power: power(),
+            awake: false,
+            room: Room::default(),
+            light: None,
+            pace: 0,
+            stale: false,
+            last: 0.,
+            alone: false,
+            mouse: None,
+            moved: 0.,
+            in_panel: false,
+            clock24: day(),
+            trayed: false,
+            began: None,
+            drawn: 0,
+            quit: false,
+        };
+        let ft = GetSystemTimeAsFileTime();
+        s.view.seed = (ft.dwHighDateTime as u64) << 32 | ft.dwLowDateTime as u64;
+        s.view.demo = orders.demo;
+        if s.view.demo {
+            s.view.set_mail(mail::samples());
+        }
+        s.waiting();
+        if orders.wait {
+            if s.view.look.idle == 0 {
+                return Ok(());
+            }
+        } else {
+            s.open(false)?;
+        }
+        s.live(orders)
+    }
+}
+
+unsafe extern "system" fn front(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    push(Event::Front);
+}
+
+/// Writes down whatever Windows says.
+unsafe extern "system" fn hear(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT {
+    let low = |v: isize| (v & 0xFFFF) as i16 as i32;
+    let high = |v: isize| (v >> 16 & 0xFFFF) as i16 as i32;
+    let spot = || {
+        let mut p = POINT { x: low(b.0), y: high(b.0) };
+        let _ = ScreenToClient(w, &mut p);
+        (p.x as f32, p.y as f32)
+    };
+    let id = (a.0 & 0xFFFF) as u32;
+    let following = POST.with_borrow(|p| p.finger == Some(id));
+    match m {
+        WM_POINTERDOWN => {
+            if POST.with_borrow(|p| p.finger.is_none()) {
+                POST.with_borrow_mut(|p| p.finger = Some(id));
+                let _ = SetForegroundWindow(w);
+                let (x, y) = spot();
+                push(Event::Press(x, y));
+            }
+        }
+        WM_POINTERUPDATE => {
+            let (x, y) = spot();
+            if following {
+                push(Event::Move(x, y));
+            } else {
+                let mut kind = POINTER_INPUT_TYPE::default();
+                if GetPointerType(id, &mut kind).is_ok() && kind == PT_MOUSE {
+                    push(Event::Hover(x, y));
+                }
+            }
+        }
+        WM_POINTERUP if following => {
+            POST.with_borrow_mut(|p| p.finger = None);
+            push(Event::Lift);
+        }
+        WM_POINTERCAPTURECHANGED if following => {
+            POST.with_borrow_mut(|p| p.finger = None);
+            push(Event::Forget);
+        }
+        WM_POINTERWHEEL | WM_MOUSEWHEEL => push(Event::Wheel(high(a.0 as isize) as f32 / WHEEL_DELTA as f32)),
+        WM_KEYDOWN => push(Event::Key(a.0 as u16, GetKeyState(VK_SHIFT.0 as i32) < 0)),
+        WM_SIZE => push(Event::Size(low(b.0) as u32, high(b.0) as u32)),
+        WM_DPICHANGED | WM_DISPLAYCHANGE => push(Event::Fit),
+        WM_SETCURSOR => {
+            if POST.with_borrow(|p| p.hidden) {
+                SetCursor(None);
+                return LRESULT(1);
+            }
+            return DefWindowProcW(w, m, a, b);
+        }
+        WM_ACTIVATE => push(Event::Front),
+        WM_POWERBROADCAST => {
+            if a.0 as u32 == PBT_POWERSETTINGCHANGE && b.0 != 0 {
+                let s = &*(b.0 as *const POWERBROADCAST_SETTING);
+                if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
+                    push(Event::Display(s.Data[0] != 0));
+                } else {
+                    push(Event::Power);
+                }
+            } else {
+                push(Event::Time);
+            }
+            return LRESULT(1);
+        }
+        WM_WTSSESSION_CHANGE => match a.0 as u32 {
+            WTS_SESSION_LOCK => push(Event::Locked(true)),
+            WTS_SESSION_UNLOCK => push(Event::Locked(false)),
+            _ => {}
+        },
+        WM_TIMECHANGE | WM_SETTINGCHANGE => push(Event::Time),
+        WM_PAINT => {
+            let _ = ValidateRect(Some(w), None);
+            push(Event::Picture);
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        // Alt and a key shouldn't make a sound, or open a menu that isn't there.
+        WM_SYSCOMMAND if a.0 as u32 & 0xFFF0 == SC_KEYMENU => {}
+        WM_TIMER => push(Event::Idle),
+        WM_CLOSE => push(Event::Close),
+        WM_ENDSESSION if a.0 != 0 => push(Event::Quit),
+        OPEN => push(Event::Open),
+        MAIL => push(Event::Mail),
+        PICTURE => push(Event::Picture),
+        LUX => push(Event::Lux(f32::from_bits(a.0 as u32))),
+        TRAY => match b.0 as u32 {
+            WM_LBUTTONUP => push(Event::Open),
+            WM_RBUTTONUP => push(Event::Tray),
+            _ => {}
+        },
+        _ => return DefWindowProcW(w, m, a, b),
+    }
+    LRESULT(0)
+}
+
+/// For telling the window something from another thread.
+#[derive(Clone, Copy)]
+struct To(HWND);
+unsafe impl Send for To {}
+unsafe impl Sync for To {}
+impl To {
+    fn say(self, m: u32, a: usize) {
+        unsafe {
+            let _ = PostMessageW(Some(self.0), m, WPARAM(a), LPARAM(0));
+        }
+    }
+}
+
+/// The laptop's own screen if it's on, or else whichever one the mouse is on.
+fn screen() -> HMONITOR {
+    unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, all: LPARAM) -> BOOL {
+        (*(all.0 as *mut Vec<HMONITOR>)).push(m);
+        true.into()
+    }
+    let mut all: Vec<HMONITOR> = vec![];
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut all as *mut _ as isize));
+        if let Some(m) = all.into_iter().find(|m| built_in(*m).unwrap_or(false)) {
+            return m;
+        }
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY)
+    }
+}
+fn built_in(m: HMONITOR) -> Option<bool> {
+    use windows::Win32::Devices::Display::*;
+    unsafe {
+        let mut i = MONITORINFOEXW::default();
+        i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        GetMonitorInfoW(m, &mut i.monitorInfo).ok().ok()?;
+        let (mut n, mut k) = (0, 0);
+        GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut n, &mut k).ok().ok()?;
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); n as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); k as usize];
+        QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut n, paths.as_mut_ptr(), &mut k, modes.as_mut_ptr(), None).ok().ok()?;
+        for p in &paths[..n as usize] {
+            let mut s = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            s.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            s.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+            s.header.adapterId = p.sourceInfo.adapterId;
+            s.header.id = p.sourceInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut s.header) == 0 && s.viewGdiDeviceName == i.szDevice {
+                let t = p.targetInfo.outputTechnology;
+                return Some([DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS].contains(&t));
+            }
+        }
+        None
+    }
+}
+
+impl Shell {
+    fn now(&self) -> f64 {
+        self.start.elapsed().as_secs_f64()
+    }
+    fn hour(&self) -> i32 {
+        unsafe { GetLocalTime() }.wHour as i32
+    }
+
+    // Opening and closing
+
+    fn open(&mut self, alone: bool) -> Result<()> {
+        if self.shown {
+            unsafe {
+                let _ = SetForegroundWindow(self.window);
+            }
+            return Ok(());
+        }
+        let to = To(self.window);
+        if self.gpu.is_none() {
+            self.gpu = Some(Gpu::new(move || to.say(PICTURE, 0))?);
+        }
+        self.shown = true;
+        self.alone = alone;
+        self.mouse = None;
+        self.moved = self.now();
+        self.view.wake();
+        self.view.open();
+        self.fit();
+        unsafe {
+            let _ = ShowWindow(self.window, SW_SHOW);
+            let _ = SetForegroundWindow(self.window);
+        }
+        self.listen();
+        if self.inbox.is_none() {
+            self.inbox = Inbox::open(move || to.say(MAIL, 0)).ok();
+        }
+        self.power = power();
+        self.began = Some((self.now(), self.power.percent, self.power.battery));
+        self.look_round();
+        self.stale = true;
+        Ok(())
+    }
+
+    /// Fills whichever screen it's meant to be on.
+    fn fit(&mut self) {
+        unsafe {
+            let m = if self.size == (0, 0) { screen() } else { MonitorFromWindow(self.window, MONITOR_DEFAULTTOPRIMARY) };
+            let mut i = MONITORINFOEXW::default();
+            i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+            let _ = GetMonitorInfoW(m, &mut i.monitorInfo);
+            let r = i.monitorInfo.rcMonitor;
+            let _ = SetWindowPos(self.window, Some(HWND_TOP), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            let (mut x, mut y) = (96, 96);
+            let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+            self.dots = x as f32 / 96.;
+            let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+            if EnumDisplaySettingsW(PCWSTR(i.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode).as_bool() && mode.dmDisplayFrequency > 1 {
+                self.hertz = mode.dmDisplayFrequency as f32;
+            }
+            self.sized((r.right - r.left) as u32, (r.bottom - r.top) as u32);
+        }
+    }
+    fn sized(&mut self, w: u32, h: u32) {
+        if w == 0 || h == 0 || !self.shown {
+            return;
+        }
+        if let Some(g) = &mut self.gpu {
+            let r = if self.size == (0, 0) { g.attach(self.window, w, h) } else { g.resize(w, h) };
+            if r.is_err() {
+                self.lost();
+                return;
+            }
+        }
+        self.size = (w, h);
+        self.arrange();
+    }
+    /// Shares the screen between the clock and the settings.
+    fn arrange(&mut self) {
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        self.view.resize(self.panel.room(w, self.dots), h);
+        self.stale = true;
+    }
+
+    /// The graphics card has gone away, as happens when its driver's updated.
+    fn lost(&mut self) {
+        self.gpu = None;
+        self.size = (0, 0);
+        let to = To(self.window);
+        if let Ok(g) = Gpu::new(move || to.say(PICTURE, 0)) {
+            self.gpu = Some(g);
+            let mut r = RECT::default();
+            unsafe {
+                let _ = GetClientRect(self.window, &mut r);
+            }
+            if let Some(g) = &mut self.gpu {
+                if g.attach(self.window, r.right as u32, r.bottom as u32).is_ok() {
+                    self.size = (r.right as u32, r.bottom as u32);
+                }
+            }
+            let look = (*self.view.look).clone();
+            self.view.set_look(look, self.now());
+        }
+    }
+
+    fn close(&mut self) {
+        if let Some((from, was, battery)) = self.began.take() {
+            let m = (self.now() - from) as i64 / 60;
+            let now = power();
+            if let (Some(a), Some(b), true) = (was, now.percent, m >= 5) {
+                let long = if m >= 60 { format!("{} h {} min", m / 60, m % 60) } else { format!("{m} min") };
+                let how = if battery && now.battery { "on battery" } else { "plugged in, at least for some of it" };
+                let mut l = (*self.view.look).clone();
+                l.session = format!("{long} {how}. The battery went from {a}% to {b}%.");
+                self.change(l);
+            }
+        }
+        self.save();
+        self.shown = false;
+        self.panel = Panel::default();
+        self.pace = 0;
+        self.keep_awake();
+        if self.view.look.idle == 0 {
+            self.quit = true;
+            return;
+        }
+        unsafe {
+            let _ = ShowWindow(self.window, SW_HIDE);
+        }
+        // While it waits it holds on to as little as it can.
+        self.listen();
+        self.gpu = None;
+        self.size = (0, 0);
+        unsafe {
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
+    }
+
+    /// Whether there's any point in drawing.
+    fn seen(&self) -> bool {
+        self.shown && self.display && !self.locked && self.gpu.is_some() && self.size != (0, 0) && !unsafe { IsIconic(self.window) }.as_bool()
+    }
+
+    /// Starts or stops listening to the light and to other apps' notifications.
+    fn listen(&mut self) {
+        let on = self.shown && self.display && !self.locked;
+        if let Some(i) = &self.inbox {
+            i.look(on && (self.front || !self.power.battery), self.power.battery);
+        }
+        let want = on && self.view.look.dim == crate::look::Dim::Sensor;
+        if want && self.light.is_none() {
+            let to = To(self.window);
+            self.light = LightSensor::GetDefault().ok().and_then(|s| {
+                let _ = s.SetReportInterval(s.MinimumReportInterval().unwrap_or(0).max(1000));
+                if let Ok(r) = s.GetCurrentReading().and_then(|r| r.IlluminanceInLux()) {
+                    to.say(LUX, r.to_bits() as usize);
+                }
+                let heard = s.ReadingChanged(&TypedEventHandler::new(move |_, a: Ref<LightSensorReadingChangedEventArgs>| {
+                    if let Some(a) = a.as_ref() {
+                        to.say(LUX, a.Reading()?.IlluminanceInLux()?.to_bits() as usize);
+                    }
+                    Ok(())
+                }));
+                heard.ok().map(|t| (s, t))
+            });
+        } else if !want {
+            if let Some((s, t)) = self.light.take() {
+                let _ = s.RemoveReadingChanged(t);
+                let _ = s.SetReportInterval(0);
+            }
+        }
+    }
+
+    /// Finds out which app is being used. When it isn't this one, and it's on the same screen, everything here holds still
+    /// and the screen may go off as usual. An app on another screen makes no difference.
+    fn look_round(&mut self) {
+        let was = self.front;
+        unsafe {
+            let f = GetForegroundWindow();
+            let here = MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST);
+            self.front = f.is_invalid() || f == self.window || MonitorFromWindow(f, MONITOR_DEFAULTTONEAREST) != here;
+        }
+        if was != self.front {
+            self.view.wake();
+            self.stale = true;
+            self.listen();
+        }
+        self.keep_awake();
+    }
+
+    fn keep_awake(&mut self) {
+        let want = self.seen() && self.front && room::awake(&self.view.look, self.power);
+        if want != self.awake {
+            self.awake = want;
+            unsafe { SetThreadExecutionState(if want { ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS }) };
+        }
+    }
+
+    fn powered(&mut self) {
+        self.power = power();
+        self.view.most_frames = room::frames(&Look { frames: 120, ..(*self.view.look).clone() }, self.power);
+        // On battery, Windows may run this as slowly as it likes.
+        let slow = if self.power.battery && self.view.look.ease { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 };
+        let how = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED, StateMask: slow };
+        unsafe {
+            let _ = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &how as *const _ as _, size_of_val(&how) as u32);
+        }
+        self.keep_awake();
+        self.listen();
+    }
+
+    // Settings
+
+    fn change(&mut self, l: Look) {
+        let idle = l.idle != self.view.look.idle;
+        let now = self.now();
+        self.view.set_look(l, now);
+        self.save_at = Some(now + 1.);
+        self.stale = true;
+        if idle {
+            self.waiting();
+        }
+        self.powered();
+        self.judge(None);
+    }
+    fn save(&mut self) {
+        self.save_at = None;
+        self.view.learned = false;
+        let text = self.view.look.save();
+        if text == self.saved {
+            return;
+        }
+        // Written beside the old one first, so that there's always a whole one.
+        let new = self.file.with_extension("new");
+        let folder = self.file.parent().map(std::fs::create_dir_all);
+        if folder.is_some_and(|r| r.is_ok()) && std::fs::write(&new, &text).is_ok() && std::fs::rename(&new, &self.file).is_ok() {
+            self.saved = text;
+        }
+    }
+
+    /// Gets ready to open by itself, or stops being ready.
+    fn waiting(&mut self) {
+        let on = self.view.look.idle > 0;
+        unsafe {
+            let mut k = HKEY::default();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), None, KEY_SET_VALUE, &mut k).is_ok() {
+                if let (true, Ok(exe)) = (on, std::env::current_exe()) {
+                    let line: Vec<u8> = format!("\"{}\" --wait\0", exe.display()).encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
+                    let _ = RegSetValueExW(k, w!("Vigil"), None, REG_SZ, Some(&line));
+                } else {
+                    let _ = RegDeleteValueW(k, w!("Vigil"));
+                }
+                let _ = RegCloseKey(k);
+            }
+            if on {
+                SetCoalescableTimer(Some(self.window), 1, 30_000, None, 10_000);
+            } else {
+                let _ = KillTimer(Some(self.window), 1);
+            }
+        }
+        self.tray(on);
+    }
+    fn tray(&mut self, on: bool) {
+        if on == self.trayed {
+            return;
+        }
+        self.trayed = on;
+        unsafe {
+            let mut n = NOTIFYICONDATAW {
+                cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: self.window,
+                uID: 1,
+                uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+                uCallbackMessage: TRAY,
+                hIcon: GetModuleHandleW(None).ok().and_then(|m| LoadIconW(Some(m.into()), PCWSTR(1 as _)).ok()).unwrap_or_default(),
+                ..Default::default()
+            };
+            "Vigil".encode_utf16().enumerate().for_each(|(i, c)| n.szTip[i] = c);
+            let _ = Shell_NotifyIconW(if on { NIM_ADD } else { NIM_DELETE }, &n);
+        }
+    }
+    fn menu(&mut self) {
+        unsafe {
+            let Ok(m) = CreatePopupMenu() else { return };
+            let _ = AppendMenuW(m, MF_STRING, 1, w!("Open the clock"));
+            let _ = AppendMenuW(m, MF_STRING, 2, w!("Stop waiting and quit"));
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let _ = SetForegroundWindow(self.window);
+            let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, None, self.window, None);
+            let _ = DestroyMenu(m);
+            match r.0 {
+                1 => push(Event::Open),
+                2 => push(Event::Quit),
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether nobody's been here for long enough, and nothing's going on that shouldn't be interrupted.
+    fn idle(&mut self) {
+        let after = self.view.look.idle;
+        if after == 0 || self.shown || self.locked || !self.display || power().battery {
+            return;
+        }
+        unsafe {
+            let mut l = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+            let _ = GetLastInputInfo(&mut l);
+            if GetTickCount().wrapping_sub(l.dwTime) < after as u32 * 60_000 {
+                return;
+            }
+            // A video or a call keeps the screen on, and that's how to tell.
+            let mut held = 0u32;
+            let r = CallNtPowerInformation(SystemExecutionState, None, 0, Some(&mut held as *mut _ as _), 4);
+            let busy = r.is_ok() && held & ES_DISPLAY_REQUIRED.0 != 0;
+            let quiet = SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_ACCEPTS_NOTIFICATIONS || s == QUNS_QUIET_TIME);
+            if !busy && quiet {
+                let _ = self.open(true);
+            }
+        }
+    }
+
+    // What happens
+
+    fn judge(&mut self, lux: Option<f32>) {
+        if lux.is_some() || self.room.lux().is_some() {
+            self.room.judge(self.now(), lux, self.view.look.night_lux as f32);
+        }
+        let dark = room::dim(&self.view.look, &self.room, self.hour());
+        self.stale |= dark != self.view.dark;
+        self.view.dark = dark;
+    }
+
+    fn act(&mut self, d: Do) {
+        let now = self.now();
+        match d {
+            Do::Look(l) => self.change(*l),
+            Do::Close => self.settings(false),
+            Do::Demo(on) => {
+                self.view.demo = on;
+                self.view.set_mail(if on { mail::samples() } else { vec![] });
+                self.post();
+            }
+            Do::Allow => unsafe {
+                ShellExecuteW(None, w!("open"), w!("ms-settings:privacy-notifications"), None, None, SW_SHOWNORMAL);
+            },
+        }
+        self.panel.touched = now;
+        self.stale = true;
+    }
+    fn settings(&mut self, open: bool) {
+        if open {
+            self.panel.show(self.now());
+        } else {
+            self.panel.open = false;
+        }
+        self.arrange();
+    }
+    /// Shows what's really waiting, or the examples.
+    fn post(&mut self) {
+        if self.view.demo {
+            return;
+        }
+        let all = mail::sort(self.found.notes.clone());
+        if all != self.view.mail() {
+            self.view.set_mail(all);
+            self.stale = true;
+        }
+    }
+
+    /// How far a finger can stray without meaning to, in dots.
+    fn slop(&self) -> f32 {
+        8. * self.dots
+    }
+
+    fn event(&mut self, e: Event) {
+        let now = self.now();
+        let busy = matches!(e, Event::Press(..) | Event::Move(..) | Event::Lift | Event::Wheel(_) | Event::Key(..));
+        self.stale |= busy;
+        match e {
+            Event::Press(x, y) => {
+                self.in_panel = self.panel.covers(x);
+                if self.in_panel {
+                    self.panel.press(x, y, now);
+                } else {
+                    self.view.press(x, y, now);
+                }
+            }
+            Event::Move(x, y) => {
+                let slop = self.slop();
+                if self.in_panel {
+                    let look = self.view.look.clone();
+                    if let Some(d) = self.panel.drag(x, y, slop, &look, now) {
+                        self.act(d);
+                    }
+                } else {
+                    self.view.drag(x, y, slop, now);
+                }
+            }
+            Event::Lift => {
+                if self.in_panel {
+                    let look = self.view.look.clone();
+                    if let Some(d) = self.panel.lift(&look, now) {
+                        self.act(d);
+                    }
+                } else {
+                    self.view.lift(now);
+                }
+            }
+            Event::Forget => self.view.forget(),
+            Event::Hover(x, y) => {
+                let (ox, oy) = *self.mouse.get_or_insert((x, y));
+                let far = (x - ox).hypot(y - oy);
+                if self.alone && far > 24. * self.dots {
+                    self.close();
+                } else if far > 2. {
+                    if !self.alone {
+                        self.mouse = Some((x, y));
+                    }
+                    self.moved = now;
+                    self.cursor(true);
+                }
+            }
+            Event::Wheel(by) => {
+                if self.panel.open {
+                    self.panel.wheel(-by * 90., now);
+                } else {
+                    self.view.scroll_by(-by * 40., now);
+                }
+            }
+            Event::Key(k, shift) => self.key(VIRTUAL_KEY(k), shift),
+            Event::Size(w, h) => self.sized(w, h),
+            Event::Fit => {
+                if self.shown {
+                    self.fit();
+                }
+            }
+            Event::Front => {
+                if self.shown {
+                    self.look_round();
+                }
+            }
+            Event::Display(on) => {
+                self.display = on;
+                self.again();
+            }
+            Event::Locked(on) => {
+                self.locked = on;
+                self.again();
+            }
+            Event::Power => self.powered(),
+            Event::Time => {
+                self.clock24 = day();
+                self.judge(None);
+                self.stale = true;
+            }
+            Event::Lux(l) => self.judge(Some(l)),
+            Event::Mail => {
+                if let Some(i) = &self.inbox {
+                    let was = self.found.allowed;
+                    self.found = i.found();
+                    self.stale |= was != self.found.allowed;
+                }
+                self.post();
+            }
+            Event::Picture => self.stale = true,
+            Event::Open => {
+                let _ = self.open(false);
+            }
+            Event::Close => self.close(),
+            Event::Tray => self.menu(),
+            Event::Idle => self.idle(),
+            Event::Quit => {
+                self.save();
+                self.quit = true;
+            }
+        }
+        if self.view.asks.is_empty() {
+            return;
+        }
+        for ask in std::mem::take(&mut self.view.asks) {
+            match ask {
+                Ask::Clear(m) => {
+                    self.found.notes.retain(|n| !m.ids.contains(&n.id));
+                    if let Some(i) = self.inbox.as_ref().filter(|_| !m.ids.is_empty()) {
+                        i.clear(m.ids);
+                    }
+                }
+                Ask::NamesOnly => {
+                    let mut l = (*self.view.look).clone();
+                    l.names_only = !l.names_only;
+                    self.change(l);
+                }
+                Ask::Settings => self.settings(true),
+                Ask::Close => self.close(),
+            }
+        }
+    }
+
+    /// The screen has gone off or come back on, or the laptop has been locked or unlocked.
+    fn again(&mut self) {
+        self.view.wake();
+        self.stale = true;
+        self.listen();
+        self.keep_awake();
+        self.judge(None);
+    }
+
+    fn key(&mut self, k: VIRTUAL_KEY, shift: bool) {
+        let now = self.now();
+        if self.alone {
+            self.close();
+            return;
+        }
+        let look = self.view.look.clone();
+        if self.panel.open {
+            let d = match k {
+                VK_ESCAPE => {
+                    if !self.panel.back() {
+                        self.settings(false);
+                    }
+                    None
+                }
+                VK_TAB => {
+                    self.panel.next(if shift { -1 } else { 1 }, now);
+                    None
+                }
+                VK_DOWN => {
+                    self.panel.next(1, now);
+                    None
+                }
+                VK_UP => {
+                    self.panel.next(-1, now);
+                    None
+                }
+                VK_RETURN | VK_SPACE => self.panel.enter(&look, now),
+                VK_LEFT => self.panel.nudge(-1, &look, now),
+                VK_RIGHT => self.panel.nudge(1, &look, now),
+                _ => None,
+            };
+            if let Some(d) = d {
+                self.act(d);
+            }
+            return;
+        }
+        match k {
+            VK_ESCAPE => {
+                if !self.view.back(now) {
+                    self.close();
+                }
+            }
+            VK_RIGHT | VK_TAB => self.view.turn_page(1, now),
+            VK_LEFT => self.view.turn_page(-1, now),
+            VK_DOWN => self.view.scroll_by(40., now),
+            VK_UP => self.view.scroll_by(-40., now),
+            VK_DELETE => self.view.clear(now),
+            VK_S => self.settings(true),
+            VK_N => self.view.asks.push(Ask::NamesOnly),
+            VIRTUAL_KEY(c @ 0x31..=0x35) => {
+                let mut l = (*look).clone();
+                l.world = crate::swim::World::ALL[c as usize - 0x31];
+                self.change(l);
+            }
+            _ => {}
+        }
+    }
+
+    /// The arrow goes away when it isn't being used.
+    fn cursor(&mut self, on: bool) {
+        let was = POST.with_borrow_mut(|p| std::mem::replace(&mut p.hidden, !on));
+        if was == on {
+            unsafe {
+                SetCursor(if on { LoadCursorW(None, IDC_ARROW).ok() } else { None });
+            }
+        }
+    }
+
+    /// Whatever goes by the time, rather than by something happening. Gives back when to look again.
+    fn tick(&mut self) -> f64 {
+        let now = self.now();
+        let mut next = f64::MAX;
+        if let Some(t) = self.save_at {
+            if t <= now {
+                self.save();
+            } else {
+                next = next.min(t);
+            }
+        }
+        if !self.shown {
+            return next;
+        }
+        if self.view.learned {
+            self.save_at = self.save_at.or(Some(now + 2.));
+            next = next.min(now + 2.);
+        }
+        if self.room.unsure() && self.seen() {
+            self.judge(None);
+            next = next.min(now + 0.6);
+        }
+        if self.panel.open {
+            if now - self.panel.touched > PANEL {
+                self.settings(false);
+            } else {
+                next = next.min(self.panel.touched + PANEL + 0.1);
+            }
+        }
+        if !POST.with_borrow(|p| p.hidden) {
+            if now - self.moved > 3. {
+                self.cursor(false);
+            } else {
+                next = next.min(self.moved + 3.05);
+            }
+        }
+        next
+    }
+
+    fn draw(&mut self) {
+        let now = self.now();
+        let clock = clock(self.clock24);
+        let facts = Facts { lux: self.room.lux().filter(|_| self.light.is_some()), refused: !self.found.allowed, demo: self.view.demo, version: env!("VIGIL_VERSION").into() };
+        let dt = (now - self.last).clamp(0., 0.1) as f32;
+        self.last = now;
+        self.stale = false;
+        // Fewer pictures than the screen can show, if that's what's wanted. Anything touched gets them all.
+        let hold = if self.pace >= 120 { 1 } else { room::hold(self.hertz, self.pace) };
+        let size = (self.size.0 as f32, self.size.1 as f32);
+        let Some(g) = &mut self.gpu else { return };
+        g.wait();
+        g.gain = self.view.look.screen as f32 / 100. * if self.view.dark { 0.55 + 0.45 * self.view.look.night_level as f32 / 100. } else { 1. };
+        if g.begin(self.view.k).is_err() {
+            self.lost();
+            return;
+        }
+        let pace = self.view.draw(g, now, &clock);
+        let night = self.view.dark as i32 as f32 * 0.9;
+        let sliding = self.panel.draw(g, size, self.dots, self.view.k, &self.view.look, &facts, night, dt);
+        self.drawn += 1;
+        if g.show(hold).is_err() {
+            self.lost();
+            return;
+        }
+        let was = self.pace;
+        self.pace = if sliding { 120 } else { pace };
+        // Nothing moves while another app's in use. The time still changes, but that's all.
+        if !self.front && !self.panel.open {
+            self.pace = 0;
+        }
+        if was > 0 && self.pace == 0 {
+            if let Some(g) = &self.gpu {
+                g.rest();
+            }
+        }
+    }
+
+    fn live(mut self, orders: Orders) -> Result<()> {
+        self.powered();
+        self.judge(None);
+        let mut ended = false;
+        while !self.quit {
+            unsafe {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    if m.message == WM_QUIT {
+                        self.quit = true;
+                    }
+                    let _ = TranslateMessage(&m);
+                    DispatchMessageW(&m);
+                }
+            }
+            while let Some(e) = POST.with_borrow_mut(|p| p.events.pop_front()) {
+                self.event(e);
+            }
+            if self.quit {
+                break;
+            }
+            let mut next = self.tick();
+            if let Some((file, seconds)) = &orders.check {
+                if self.now() >= *seconds && !ended {
+                    ended = true;
+                    self.report(file);
+                    self.quit = true;
+                    continue;
+                }
+                next = next.min(*seconds);
+            }
+            if self.seen() && (self.pace > 0 || self.stale) {
+                self.draw();
+                continue;
+            }
+            // Nothing to do, so the laptop's left alone until something happens, or it's a new minute.
+            if self.seen() {
+                let left = 60. - (clock(true).minute.fract() * 60.);
+                next = next.min(self.now() + left + 0.015);
+            }
+            let wait = if next == f64::MAX { INFINITE } else { ((next - self.now()).max(0.) * 1000.).ceil().min(3.6e6) as u32 };
+            let r = unsafe { MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+            if r == WAIT_TIMEOUT && self.seen() {
+                self.stale = true;
+                self.judge(None);
+            }
+        }
+        self.tray(false);
+        if let Some((s, t)) = self.light.take() {
+            let _ = s.RemoveReadingChanged(t);
+        }
+        unsafe {
+            let _ = DestroyWindow(self.window);
+        }
+        Ok(())
+    }
+
+    /// Writes down how it went. No message is ever part of this, only how many there were.
+    fn report(&self, file: &PathBuf) {
+        let mut used = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        unsafe {
+            let _ = GetProcessTimes(GetCurrentProcess(), &mut used.0, &mut used.1, &mut used.2, &mut used.3);
+        }
+        let s = |f: FILETIME| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64 / 1e7;
+        let g = self.gpu.as_ref();
+        let lines = [
+            format!("version {}", env!("VIGIL_VERSION")),
+            format!("graphics {}", g.map_or("none", |g| &g.name)),
+            format!("pictures {:.0} MB", g.map_or(0., Gpu::weight)),
+            format!("size {} x {}, {} dots to a unit, {} Hz", self.size.0, self.size.1, self.dots, self.hertz),
+            format!("scene {}", self.view.look.world.scene().id),
+            format!("drawn {} in {:.1} s, and now {} times a second", self.drawn, self.now(), self.pace),
+            format!("processor {:.2} s", s(used.2) + s(used.3)),
+            format!("notifications allowed {}, waiting {}, asked {} times", self.found.allowed, self.found.notes.len(), self.inbox.as_ref().map_or(0, |i| i.found().asked)),
+            format!("light sensor {}", self.light.is_some()),
+            format!("battery {}, saving {}, percent {:?}", self.power.battery, self.power.saving, self.power.percent),
+            format!("in front {}, keeping the screen on {}", self.front, self.awake),
+        ];
+        let _ = std::fs::write(file, lines.join("\r\n") + "\r\n");
+    }
+}
+
+/// Says that something went wrong, in the one place that somebody who opened it would see.
+pub fn sorry(e: &Error) {
+    let text = HSTRING::from(format!("Vigil couldn't start.\n\n{}", e.message()));
+    unsafe { MessageBoxW(None, &text, w!("Vigil"), MB_ICONWARNING) };
+}

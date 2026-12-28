@@ -1,0 +1,6 @@
+# Everything it needs is inside it, so there's no "runtime" to install first.
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
