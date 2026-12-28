@@ -1,11 +1,14 @@
 //! The window, and everything about being a good guest on somebody's laptop: when to draw, when to stop, when to keep the
 //! screen on, and when to open or close by itself.
 
+use crate::edit::Edit;
+use crate::face::Charge;
 use crate::gpu::Gpu;
 use crate::inbox::{Found, Inbox};
 use crate::look::Look;
 use crate::mail;
-use crate::panel::{Do, Facts, Panel};
+use crate::page::{Do, Facts};
+use crate::panel::Panel;
 use crate::room::{self, Power, Room};
 use crate::view::{Ask, Now, View};
 use std::cell::RefCell;
@@ -43,18 +46,20 @@ const PICTURE: u32 = WM_APP + 3;
 const LUX: u32 = WM_APP + 4;
 const TRAY: u32 = WM_APP + 5;
 const LEAVE: u32 = WM_APP + 6;
-/// How long the settings stay open if nobody touches them, so that they never wear the screen.
+/// How long the pages for changing things stay open if nobody touches them, so that they never wear the screen.
 const PANEL: f64 = 180.;
 
 #[derive(Debug, Clone, Copy)]
 enum Event {
     Press(f32, f32),
     Move(f32, f32),
-    Lift,
+    Lift(f32, f32),
+    /// Two fingers, this far apart.
+    Pinch(f32),
     Forget,
     /// The mouse moved with nothing pressed.
     Hover(f32, f32),
-    Wheel(f32),
+    Wheel(f32, f32, f32),
     Key(u16, bool),
     Size(u32, u32),
     Fit,
@@ -78,6 +83,9 @@ struct Post {
     events: VecDeque<Event>,
     /// The one finger, pen or mouse button that's being followed.
     finger: Option<u32>,
+    at: (f32, f32),
+    /// A second finger, for changing how big the time is.
+    other: Option<(u32, (f32, f32))>,
     hidden: bool,
 }
 thread_local! {
@@ -98,10 +106,20 @@ pub struct Orders {
     pub demo: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum On {
+    Clock,
+    Panel,
+    Edit,
+}
+
 struct Shell {
     window: HWND,
     view: View,
     panel: Panel,
+    edit: Edit,
+    /// Nobody was waiting, so there are examples to look at while it's being changed.
+    lent: bool,
     gpu: Option<Gpu>,
     inbox: Option<Inbox>,
     found: Found,
@@ -123,13 +141,16 @@ struct Shell {
     room: Room,
     light: Option<(LightSensor, i64)>,
     pace: i32,
+    /// When it next needs drawing if nothing else happens.
+    due: f64,
     stale: bool,
     last: f64,
     /// Opened by itself, so the keyboard or the mouse puts it away again.
     alone: bool,
     mouse: Option<(f32, f32)>,
     moved: f64,
-    in_panel: bool,
+    /// Which of the things on the screen a finger went down on.
+    on: On,
     clock24: bool,
     trayed: bool,
     began: Option<(f64, Option<u8>, bool)>,
@@ -153,8 +174,7 @@ pub fn clock(day: bool) -> Now {
     let mut b = [0u16; 120];
     let n = unsafe { GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), Some(&st), w!("dddd d MMMM"), Some(&mut b), PCWSTR::null()) };
     let date = String::from_utf16_lossy(&b[..(n as usize).saturating_sub(1)]);
-    let text = if day { format!("{:02}:{:02}", st.wHour, st.wMinute) } else { format!("{}:{:02}", (st.wHour + 11) % 12 + 1, st.wMinute) };
-    Now { minute, text, date }
+    Now { minute, hour: st.wHour as i32, past: st.wMinute as i32, day, date }
 }
 
 fn power() -> Power {
@@ -163,6 +183,28 @@ fn power() -> Power {
         return Power::default();
     }
     Power { battery: s.ACLineStatus == 0, saving: s.SystemStatusFlag == 1, percent: (s.BatteryLifePercent <= 100).then_some(s.BatteryLifePercent) }
+}
+
+/// How full the battery is, for the clock to show. None if there isn't one.
+fn charge() -> Option<Charge> {
+    let mut s = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut s) }.ok()?;
+    if s.BatteryLifePercent > 100 || s.BatteryFlag & 128 != 0 && s.BatteryFlag != 255 {
+        return None;
+    }
+    let charging = s.ACLineStatus == 1;
+    let mut b = SYSTEM_BATTERY_STATE::default();
+    let r = unsafe { CallNtPowerInformation(SystemBatteryState, None, 0, Some(&mut b as *mut _ as _), size_of::<SYSTEM_BATTERY_STATE>() as u32) };
+    let rate = b.Rate as i32;
+    let minutes = if !charging {
+        // Windows works this out itself, once it has been on battery for a while.
+        (s.BatteryLifeTime != u32::MAX).then_some(s.BatteryLifeTime as i32 / 60)
+    } else if r.is_ok() && b.Charging && rate > 0 && rate < 1_000_000 && b.MaxCapacity > b.RemainingCapacity {
+        Some(((b.MaxCapacity - b.RemainingCapacity) as i64 * 60 / rate as i64) as i32)
+    } else {
+        None
+    };
+    Some(Charge { level: s.BatteryLifePercent as f32 / 100., charging, minutes: minutes.filter(|m| (1..=24 * 60).contains(m)) })
 }
 
 /// Where the settings are kept. It's outside the folder that the program's in, so a new version finds them again.
@@ -219,7 +261,7 @@ pub fn run(orders: Orders) -> Result<()> {
             // Windows' own ripples and squares would be the brightest things on the screen.
             let _ = SetWindowFeedbackSetting(window, f, 0, 4, Some(&0i32 as *const _ as _));
         }
-        for about in [GUID_CONSOLE_DISPLAY_STATE, GUID_ACDC_POWER_SOURCE, GUID_POWER_SAVING_STATUS] {
+        for about in [GUID_CONSOLE_DISPLAY_STATE, GUID_ACDC_POWER_SOURCE, GUID_POWER_SAVING_STATUS, GUID_BATTERY_PERCENTAGE_REMAINING] {
             let _ = RegisterPowerSettingNotification(HANDLE(window.0), &about, DEVICE_NOTIFY_WINDOW_HANDLE);
         }
         let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
@@ -231,6 +273,8 @@ pub fn run(orders: Orders) -> Result<()> {
             window,
             view: View::new(Look::load(&saved)),
             panel: Panel::default(),
+            edit: Edit::default(),
+            lent: false,
             gpu: None,
             inbox: None,
             found: Found { allowed: true, ..Found::default() },
@@ -250,12 +294,13 @@ pub fn run(orders: Orders) -> Result<()> {
             room: Room::default(),
             light: None,
             pace: 0,
+            due: 0.,
             stale: false,
             last: 0.,
             alone: false,
             mouse: None,
             moved: 0.,
-            in_panel: false,
+            on: On::Clock,
             clock24: day(),
             trayed: false,
             began: None,
@@ -298,33 +343,58 @@ unsafe extern "system" fn hear(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT
     let following = POST.with_borrow(|p| p.finger == Some(id));
     match m {
         WM_POINTERDOWN => {
-            if POST.with_borrow(|p| p.finger.is_none()) {
-                POST.with_borrow_mut(|p| p.finger = Some(id));
+            let at = spot();
+            let first = POST.with_borrow_mut(|p| {
+                if p.finger.is_none() {
+                    (p.finger, p.at, p.other) = (Some(id), at, None);
+                    true
+                } else {
+                    p.other.get_or_insert((id, at));
+                    false
+                }
+            });
+            if first {
                 let _ = SetForegroundWindow(w);
-                let (x, y) = spot();
-                push(Event::Press(x, y));
+                push(Event::Press(at.0, at.1));
             }
         }
         WM_POINTERUPDATE => {
-            let (x, y) = spot();
-            if following {
-                push(Event::Move(x, y));
+            let at = spot();
+            let apart = POST.with_borrow_mut(|p| {
+                if following {
+                    p.at = at;
+                }
+                let o = p.other.as_mut()?;
+                if o.0 == id {
+                    o.1 = at;
+                }
+                Some((p.at.0 - o.1 .0).hypot(p.at.1 - o.1 .1))
+            });
+            if let Some(d) = apart {
+                push(Event::Pinch(d));
+            } else if following {
+                push(Event::Move(at.0, at.1));
             } else {
                 let mut kind = POINTER_INPUT_TYPE::default();
                 if GetPointerType(id, &mut kind).is_ok() && kind == PT_MOUSE {
-                    push(Event::Hover(x, y));
+                    push(Event::Hover(at.0, at.1));
                 }
             }
         }
         WM_POINTERUP if following => {
-            POST.with_borrow_mut(|p| p.finger = None);
-            push(Event::Lift);
+            POST.with_borrow_mut(|p| (p.finger, p.other) = (None, None));
+            let (x, y) = spot();
+            push(Event::Lift(x, y));
         }
         WM_POINTERCAPTURECHANGED if following => {
-            POST.with_borrow_mut(|p| p.finger = None);
+            POST.with_borrow_mut(|p| (p.finger, p.other) = (None, None));
             push(Event::Forget);
         }
-        WM_POINTERWHEEL | WM_MOUSEWHEEL => push(Event::Wheel(high(a.0 as isize) as f32 / WHEEL_DELTA as f32)),
+        WM_POINTERUP | WM_POINTERCAPTURECHANGED => POST.with_borrow_mut(|p| p.other = p.other.filter(|o| o.0 != id)),
+        WM_POINTERWHEEL | WM_MOUSEWHEEL => {
+            let (x, y) = spot();
+            push(Event::Wheel(high(a.0 as isize) as f32 / WHEEL_DELTA as f32, x, y));
+        }
         WM_KEYDOWN => push(Event::Key(a.0 as u16, GetKeyState(VK_SHIFT.0 as i32) < 0)),
         WM_SIZE => push(Event::Size(low(b.0) as u32, high(b.0) as u32)),
         WM_DPICHANGED | WM_DISPLAYCHANGE => push(Event::Fit),
@@ -597,6 +667,8 @@ impl Shell {
         self.save();
         self.shown = false;
         self.panel = Panel::default();
+        self.editing(false);
+        self.edit = Edit::default();
         self.pace = 0;
         self.keep_awake();
         if self.view.look.idle == 0 {
@@ -677,6 +749,8 @@ impl Shell {
 
     fn powered(&mut self) {
         self.power = power();
+        self.view.power(charge());
+        self.stale |= self.view.look.own().battery != crate::face::Battery::Off;
         self.view.most_frames = room::frames(&Look { frames: 120, ..(*self.view.look).clone() }, self.power);
         // On battery, Windows may run this as slowly as it likes.
         let slow = if self.power.battery && self.view.look.ease { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 };
@@ -691,7 +765,9 @@ impl Shell {
     // Settings
 
     fn change(&mut self, l: Look) {
-        let idle = l.idle != self.view.look.idle;
+        let was = self.view.look.clone();
+        let idle = l.idle != was.idle;
+        let power = (l.ease, l.awake, l.dim) != (was.ease, was.awake, was.dim);
         let now = self.now();
         self.view.set_look(l, now);
         self.save_at = Some(now + 1.);
@@ -699,7 +775,9 @@ impl Shell {
         if idle {
             self.waiting();
         }
-        self.powered();
+        if power {
+            self.powered();
+        }
         self.judge(None);
     }
     fn save(&mut self) {
@@ -814,7 +892,10 @@ impl Shell {
         let now = self.now();
         match d {
             Do::Look(l) => self.change(*l),
+            Do::Close if self.edit.open => self.editing(false),
             Do::Close => self.settings(false),
+            Do::Edit => self.editing(true),
+            Do::Setup => self.settings(true),
             Do::Demo(on) => {
                 self.view.demo = on;
                 self.view.set_mail(if on { mail::samples() } else { vec![] });
@@ -824,20 +905,44 @@ impl Shell {
                 ShellExecuteW(None, w!("open"), w!("ms-settings:privacy-notifications"), None, None, SW_SHOWNORMAL);
             },
         }
-        self.panel.touched = now;
+        self.panel.hands.touched = now;
         self.stale = true;
     }
     fn settings(&mut self, open: bool) {
         if open {
+            self.editing(false);
             self.panel.show(self.now());
         } else {
             self.panel.open = false;
         }
         self.arrange();
     }
+    /// Starts or stops changing how it looks, over the clock itself.
+    fn editing(&mut self, on: bool) {
+        if on == self.edit.open {
+            return;
+        }
+        let now = self.now();
+        if on {
+            self.settings(false);
+            self.edit.show(now);
+            if self.view.mail().is_empty() && !self.view.demo {
+                self.lent = true;
+                self.view.set_mail(mail::samples().into_iter().take(4).collect());
+            }
+        } else {
+            self.edit.open = false;
+            if std::mem::take(&mut self.lent) {
+                self.view.set_mail(vec![]);
+                self.post();
+            }
+        }
+        self.view.edit(on, now);
+        self.stale = true;
+    }
     /// Shows what's really waiting, or the examples.
     fn post(&mut self) {
-        if self.view.demo {
+        if self.view.demo || self.lent {
             return;
         }
         let all = mail::sort(self.found.notes.clone());
@@ -854,36 +959,67 @@ impl Shell {
 
     fn event(&mut self, e: Event) {
         let now = self.now();
-        let busy = matches!(e, Event::Press(..) | Event::Move(..) | Event::Lift | Event::Wheel(_) | Event::Key(..));
+        let busy = matches!(e, Event::Press(..) | Event::Move(..) | Event::Lift(..) | Event::Pinch(_) | Event::Wheel(..) | Event::Key(..));
         self.stale |= busy;
         match e {
             Event::Press(x, y) => {
-                self.in_panel = self.panel.covers(x);
-                if self.in_panel {
-                    self.panel.press(x, y, now);
+                self.on = if self.panel.covers(x) {
+                    On::Panel
+                } else if self.edit.covers(x, y) {
+                    On::Edit
                 } else {
-                    self.view.press(x, y, now);
+                    On::Clock
+                };
+                match self.on {
+                    On::Panel => self.panel.hands.press(x, y, now),
+                    On::Edit => self.edit.hands.press(x, y, now),
+                    On::Clock => self.view.press(x, y, now),
                 }
+                self.edit.hands.touched = now;
             }
             Event::Move(x, y) => {
-                let slop = self.slop();
-                if self.in_panel {
-                    let look = self.view.look.clone();
-                    if let Some(d) = self.panel.drag(x, y, slop, &look, now) {
-                        self.act(d);
+                let (slop, look) = (self.slop(), self.view.look.clone());
+                let d = match self.on {
+                    On::Panel => {
+                        let t = self.panel.hands.drag(x, y, slop, &look, now);
+                        self.panel.then(t)
                     }
-                } else {
-                    self.view.drag(x, y, slop, now);
+                    On::Edit => {
+                        let t = self.edit.hands.drag(x, y, slop, &look, now);
+                        self.edit.then(t, &look)
+                    }
+                    On::Clock => self.view.drag(x, y, slop, now).map(|l| Do::Look(Box::new(l))),
+                };
+                self.edit.hands.touched = now;
+                if let Some(d) = d {
+                    self.act(d);
                 }
             }
-            Event::Lift => {
-                if self.in_panel {
-                    let look = self.view.look.clone();
-                    if let Some(d) = self.panel.lift(&look, now) {
-                        self.act(d);
+            Event::Pinch(apart) => {
+                if self.on == On::Clock {
+                    if let Some(l) = self.view.pinched(apart, now) {
+                        self.change(l);
                     }
-                } else {
-                    self.view.lift(now);
+                }
+            }
+            Event::Lift(x, y) => {
+                let look = self.view.look.clone();
+                let d = match self.on {
+                    On::Panel => {
+                        let t = self.panel.hands.lift(&look, now);
+                        self.panel.then(t)
+                    }
+                    On::Edit => {
+                        let t = self.edit.hands.lift(&look, now);
+                        self.edit.then(t, &look)
+                    }
+                    On::Clock => {
+                        self.view.lift(x, y, self.slop(), now);
+                        None
+                    }
+                };
+                if let Some(d) = d {
+                    self.act(d);
                 }
             }
             Event::Forget => self.view.forget(),
@@ -900,9 +1036,16 @@ impl Shell {
                     self.cursor(true);
                 }
             }
-            Event::Wheel(by) => {
+            Event::Wheel(by, x, y) => {
                 if self.panel.open {
-                    self.panel.wheel(-by * 90., now);
+                    self.panel.hands.wheel(-by * 90., now);
+                } else if self.edit.covers(x, y) {
+                    self.edit.hands.wheel(-by * 60., now);
+                } else if self.edit.open {
+                    self.edit.hands.touched = now;
+                    if let Some(l) = self.view.wheel(by, now) {
+                        self.change(l);
+                    }
                 } else {
                     self.view.scroll_by(-by * 40., now);
                 }
@@ -973,7 +1116,18 @@ impl Shell {
                     l.names_only = !l.names_only;
                     self.change(l);
                 }
+                Ask::Edit => self.editing(true),
                 Ask::Settings => self.settings(true),
+                Ask::Swipe(way) => {
+                    let mut l = (*self.view.look).clone();
+                    l.swipe(way);
+                    self.change(l);
+                }
+                Ask::Wear(name) => {
+                    let mut l = (*self.view.look).clone();
+                    l.wear(&name);
+                    self.change(l);
+                }
                 Ask::Close => self.close(),
             }
         }
@@ -995,31 +1149,58 @@ impl Shell {
             return;
         }
         let look = self.view.look.clone();
-        if self.panel.open {
-            let d = match k {
+        if self.panel.open || self.edit.open {
+            let edit = self.edit.open;
+            let h = if edit { &mut self.edit.hands } else { &mut self.panel.hands };
+            let way = match k {
+                VK_LEFT | VK_UP => -1,
+                _ => 1,
+            };
+            let t = match k {
                 VK_ESCAPE => {
-                    if !self.panel.back() {
+                    if edit {
+                        self.editing(false);
+                    } else if !self.panel.back() {
                         self.settings(false);
                     }
-                    None
+                    return;
                 }
                 VK_TAB => {
-                    self.panel.next(if shift { -1 } else { 1 }, now);
+                    h.next(if shift { -1 } else { 1 }, now);
                     None
                 }
-                VK_DOWN => {
-                    self.panel.next(1, now);
+                VK_RETURN | VK_SPACE => h.enter(&look, now),
+                // With nothing chosen, the arrows move the time itself.
+                VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if edit && h.focus.is_none() => {
+                    h.touched = now;
+                    let (x, y) = if matches!(k, VK_LEFT | VK_RIGHT) { (way * 4, 0) } else { (0, way * 4) };
+                    if let Some(l) = self.view.nudge(x, y, now) {
+                        self.change(l);
+                    }
+                    return;
+                }
+                VK_OEM_PLUS | VK_ADD | VK_OEM_MINUS | VK_SUBTRACT if edit => {
+                    h.touched = now;
+                    let by = if matches!(k, VK_OEM_PLUS | VK_ADD) { 1. } else { -1. };
+                    if let Some(l) = self.view.wheel(by, now) {
+                        self.change(l);
+                    }
+                    return;
+                }
+                VK_UP | VK_DOWN => {
+                    h.next(way, now);
                     None
                 }
-                VK_UP => {
-                    self.panel.next(-1, now);
-                    None
+                VK_LEFT | VK_RIGHT => {
+                    let t = h.nudge(way, &look, now);
+                    if t.is_none() {
+                        h.next(way, now);
+                    }
+                    t
                 }
-                VK_RETURN | VK_SPACE => self.panel.enter(&look, now),
-                VK_LEFT => self.panel.nudge(-1, &look, now),
-                VK_RIGHT => self.panel.nudge(1, &look, now),
                 _ => None,
             };
+            let d = if edit { self.edit.then(t, &look) } else { self.panel.then(t) };
             if let Some(d) = d {
                 self.act(d);
             }
@@ -1037,10 +1218,11 @@ impl Shell {
             VK_UP => self.view.scroll_by(-40., now),
             VK_DELETE => self.view.clear(now),
             VK_S => self.settings(true),
+            VK_E => self.editing(true),
             VK_N => self.view.asks.push(Ask::NamesOnly),
-            VIRTUAL_KEY(c @ 0x31..=0x35) => {
+            VIRTUAL_KEY(c @ 0x30..=0x39) => {
                 let mut l = (*look).clone();
-                l.world = crate::swim::World::ALL[c as usize - 0x31];
+                l.world = crate::swim::World::ALL[(c as usize + 9 - 0x30) % 10];
                 self.change(l);
             }
             _ => {}
@@ -1080,10 +1262,17 @@ impl Shell {
             next = next.min(now + 0.6);
         }
         if self.panel.open {
-            if now - self.panel.touched > PANEL {
+            if now - self.panel.hands.touched > PANEL {
                 self.settings(false);
             } else {
-                next = next.min(self.panel.touched + PANEL + 0.1);
+                next = next.min(self.panel.hands.touched + PANEL + 0.1);
+            }
+        }
+        if self.edit.open {
+            if now - self.edit.hands.touched > PANEL {
+                self.editing(false);
+            } else {
+                next = next.min(self.edit.hands.touched + PANEL + 0.1);
             }
         }
         if !POST.with_borrow(|p| p.hidden) {
@@ -1115,17 +1304,20 @@ impl Shell {
         }
         let pace = self.view.draw(g, now, &clock);
         let night = self.view.dark as i32 as f32 * 0.9;
-        let sliding = self.panel.draw(g, size, self.dots, self.view.k, &self.view.look, &facts, night, dt);
+        let sliding = self.edit.draw(g, size, self.dots, self.view.k, &self.view.look, &facts, night, dt);
+        let sliding = self.panel.draw(g, size, self.dots, self.view.k, &self.view.look, &facts, night, dt) || sliding;
         self.drawn += 1;
         if g.show(hold).is_err() {
             self.lost();
             return;
         }
         let was = self.pace;
-        self.pace = if sliding { 120 } else { pace };
+        self.pace = if sliding { 120 } else { pace.fps };
+        self.due = now + pace.wait;
         // Nothing moves while another app's in use. The time still changes, but that's all.
         if !self.front && !self.panel.open {
             self.pace = 0;
+            self.due = now + 60. - clock.minute.fract() * 60. + 0.015;
         }
         if was > 0 && self.pace == 0 {
             if let Some(g) = &self.gpu {
@@ -1171,8 +1363,7 @@ impl Shell {
             }
             // Nothing to do, so the laptop's left alone until something happens, or it's a new minute.
             if self.seen() {
-                let left = 60. - (clock(true).minute.fract() * 60.);
-                next = next.min(self.now() + left + 0.015);
+                next = next.min(self.due);
             }
             let wait = if next == f64::MAX { INFINITE } else { ((next - self.now()).max(0.) * 1000.).ceil().min(3.6e6) as u32 };
             let r = unsafe { MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
