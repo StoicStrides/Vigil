@@ -60,13 +60,13 @@ jobs:
         run: ci/live.ps1 -Exe out/Vigil.exe -Out live
       # So that these can be looked at from somewhere that can only read this log.
       - name: Small copies
-        if: contains(github.event.head_commit.message, '[look]')
+        if: always() && contains(github.event.head_commit.message, '[look]')
         shell: powershell
         run: |
           Add-Type -AssemblyName System.Drawing
           foreach ($f in @(Get-ChildItem live/*.png) + @(Get-ChildItem shots/ocean.png, shots/orbit.png, shots/hole.png, shots/forest.png, shots/forest-settings.png)) {
-            $b = [System.Drawing.Image]::FromFile($f.FullName); $w = 800; $s = New-Object System.Drawing.Bitmap $b, $w, ([int]($b.Height * $w / $b.Width)); $m = New-Object IO.MemoryStream; $s.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-            "PICTURE $($f.BaseName) " + [Convert]::ToBase64String($m.ToArray()) }
+            $b = [System.Drawing.Image]::FromFile($f.FullName); $w = 720; $s = New-Object System.Drawing.Bitmap $b, $w, ([int]($b.Height * $w / $b.Width)); $m = New-Object IO.MemoryStream; $s.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            $t = [Convert]::ToBase64String($m.ToArray()); for ($i = 0; $i -lt $t.Length; $i += 8000) { "PICTURE $($f.BaseName) " + $t.Substring($i, [Math]::Min(8000, $t.Length - $i)) } }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "live-${{ matrix.name }}", path: windows/live, if-no-files-found: ignore }

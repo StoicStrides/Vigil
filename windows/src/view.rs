@@ -1049,7 +1049,7 @@ impl Drawing<'_> {
             Kind::Comet => 1.05,
             Kind::Whale => 1.28,
             _ => 1.55 * a.size,
-        } * 1.06;
+        } * 1.06 * (self.wide / 960.).clamp(0.5, 1.);
         let size = lerp(s.size, far, e) * (1. + 0.05 * (o.poke * PI).sin());
         if wood {
             // A touch lifts the face out of the dark for a moment.

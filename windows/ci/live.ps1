@@ -31,7 +31,14 @@ function Toast($who, $what) {
 
 [void][Windows.UI.Notifications.Management.UserNotificationListener, Windows.UI.Notifications.Management, ContentType = WindowsRuntime]
 # This computer has something of its own to say, so that's cleared first.
-try { [Windows.UI.Notifications.Management.UserNotificationListener]::Current.ClearNotifications() } catch { "Nothing to clear: $_" }
+[void][Windows.UI.Notifications.KnownNotificationBindings, Windows.UI.Notifications, ContentType = WindowsRuntime]
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+try {
+  $l = [Windows.UI.Notifications.Management.UserNotificationListener]::Current
+  $as = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+  $t = $as.MakeGenericMethod([System.Collections.Generic.IReadOnlyList[Windows.UI.Notifications.UserNotification]]).Invoke($null, @($l.GetNotificationsAsync([Windows.UI.Notifications.NotificationKinds]::Toast)))
+  [void]$t.Wait(20000); foreach ($n in $t.Result) { $l.RemoveNotification($n.Id) }; "Cleared $($t.Result.Count)"
+} catch { "Nothing to clear: $_" }
 Add-Type -Namespace Vigil -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr w, System.Text.StringBuilder s, int n);'
 function In-Front { $s = New-Object System.Text.StringBuilder 200; [void][Vigil.Win]::GetClassNameW([Vigil.Win]::GetForegroundWindow(), $s, 200); $s.ToString() }
 
@@ -54,7 +61,26 @@ Settings "scene=deep`ndim=never`nawake=always`n"
 Run 'behind' 25 @('--demo') { Start-Sleep 12; Start-Process charmap; Start-Sleep 6; $script:front = In-Front; "In front: $script:front"; Look-At 'behind' }
 Get-Process charmap -ErrorAction SilentlyContinue | Stop-Process -Force
 $t = Get-Content (Join-Path $Out 'behind.txt') -Raw
-if ($front -eq 'StoicStrides.Vigil') { "NOTE: Windows left Vigil in front of the other app, so this part says nothing" } elseif ($t -match 'in front true') { $bad += "it didn't notice another app" } elseif ($t -notmatch 'now 0 times a second' -or $t -notmatch 'screen on false') { $bad += "it carries on behind another app" }
+if ($front -ne '#32770') { "NOTE: Windows didn't put the other app in front, so this part says nothing" } elseif ($t -match 'in front true') { $bad += "it didn't notice another app" } elseif ($t -notmatch 'now 0 times a second' -or $t -notmatch 'screen on false') { $bad += "it carries on behind another app" }
+
+# The screen changes shape while it's open, as it does when a laptop's turned on its side.
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Shape {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Mode {
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string name; public ushort spec, driver, size, extra; public uint fields; public int x, y; public uint turned, fixedOut; public short colour, duplex, yres, tt, collate;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string form; public ushort log; public uint bits, wide, high, flags, hertz, a, b, c, d, e, f, g, h; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string n, int i, ref Mode m);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref Mode m, uint how);
+  public static string Change() {
+    var now = new Mode(); now.size = (ushort)Marshal.SizeOf(now); EnumDisplaySettingsW(null, -1, ref now);
+    for (int i = 0; ; i++) { var m = new Mode(); m.size = now.size; if (!EnumDisplaySettingsW(null, i, ref m)) return "";
+      if (m.wide != now.wide && m.wide >= 1100 && m.high >= 700 && ChangeDisplaySettingsW(ref m, 0) == 0) return m.wide + " x " + m.high; } } }
+'@
+Settings "scene=hole`ndim=never`n"
+Run 'turned' 24 @('--demo') { Start-Sleep 8; $script:to = [Shape]::Change(); "Changed to: $script:to"; Start-Sleep 8; Look-At 'turned' }
+$t = Get-Content (Join-Path $Out 'turned.txt') -Raw
+if (-not $to) { "NOTE: this computer's screen can't change size, so this part says nothing" } elseif ($t -notmatch "size $to,") { $bad += "it didn't fit the new screen" }
 
 foreach ($s in 'orbit', 'hole', 'forest') { Settings "scene=$s`ndim=never`n"; Run "live-$s" 14 @('--demo') { Start-Sleep 9; Look-At "live-$s" } }
 if ($bad) { $bad | ForEach-Object { "::error::$_" }; exit 1 }
