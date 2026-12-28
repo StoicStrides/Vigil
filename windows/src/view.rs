@@ -716,6 +716,8 @@ impl View {
 
         let company = self.ones.iter().any(One::here);
         self.high = ease(self.high, (!company && world.lifts()) as i32 as f32, dt, 1.4);
+        // The great moth and the black hole sink back into the dark while nobody's written, which is most of the time.
+        self.stir = ease(self.stir, company as i32 as f32, dt, 0.7);
         self.change = (self.change + dt / if look.turn == Turn::Dust { 1.7 } else { 0.7 }).min(1.);
 
         // It wanders, too slowly to see, which protects the screen.
@@ -792,7 +794,8 @@ impl View {
             let cities = if look.daylight { sky::dark(clock.hours()) } else { 1. };
             let plain = tint(hue, by, 0., 1.);
             let bright = (level * burn + 0.4 * flare).min(1.);
-            let alpha = (1. - o) * shown * burn.min(1.);
+            let rest = if world == World::Hole { lerp(0.8, 1., self.stir) } else { 1. };
+            let alpha = (1. - o) * shown * burn.min(1.) * rest;
             self.art.scenery(d.c, &at, world, wide, self.place, dx, dy, bright, alpha, self.side, cities, &plain, &glass(hue, 0., night));
         }
         // Everybody passes behind the time, names and all, so there's always a clock to read.
@@ -920,7 +923,7 @@ impl View {
             || between(self.cell)
             || !self.rings.is_empty()
             || self.visitor.is_some()
-            || world == World::Great && (between(self.stir) || (self.stir > 0.5) != company)
+            || matches!(world, World::Great | World::Hole) && (between(self.stir) || (self.stir > 0.5) != company)
             || l.when == When::Touch && l.own().battery != Battery::Off && now - self.touched < 7.;
         // The storm is dark most of the time, and then there's nothing to draw at all until the next flash.
         let busy = if storm {
@@ -995,8 +998,6 @@ impl View {
         let ox = lerp(d.wide / 2. + d.dx * 0.7, d.wide * 0.215 - eye.0 * breath * z, e) + drag * e;
         let oy = lerp(331. + d.dy * 0.6, 312. - eye.1 * z, e);
         let dim = lerp(1., lerp(0.45, 1., d.look.night_level as f32 / 100.), d.night) * d.shown;
-        // It sinks back into the dark while nobody's written, which is most of the time.
-        self.stir = ease(self.stir, self.ones.iter().any(One::here) as i32 as f32, d.dt, 0.7);
         let base = lerp(0.21, 0.07, soft(d.open)) * lerp(0.5, 1., self.stir) * dim * burn;
         let at = d.at.shift(ox, oy).scale(z / 100., z / 100.);
         wild::moth(d.c, &at, "great", breath, &tint(d.hue, d.by, 0., base), &tint(d.hue, d.by, 0., base * 1.35));

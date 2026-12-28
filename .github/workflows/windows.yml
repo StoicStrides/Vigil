@@ -85,9 +85,8 @@ jobs:
         run: |
           $wix = (Get-ChildItem 'C:\Program Files (x86)\WiX Toolset v3*\bin' | Select-Object -First 1).Parent.FullName + '\bin'
           if (-not (Test-Path "$wix\candle.exe")) { $wix = (Get-Item 'C:\Program Files (x86)\WiX Toolset v3*\bin').FullName }
-          $licence = (Get-ChildItem ../licences -File | Select-Object -First 1).FullName
           foreach ($a in 'ARM64', 'x64') {
-            & "$wix\candle.exe" -nologo -arch $a.ToLower() "-dVersion=0.1.${{ github.run_number }}" "-dExe=../exe/exe-$a/Vigil.exe" "-dLicence=$licence" -o "$a.wixobj" installer.wxs
+            & "$wix\candle.exe" -nologo -arch $a.ToLower() "-dVersion=0.1.${{ github.run_number }}" "-dExe=../exe/exe-$a/Vigil.exe" "-dLicences=..\licences" -o "$a.wixobj" installer.wxs
             if ($LASTEXITCODE) { exit 1 }
             & "$wix\light.exe" -nologo -sice:ICE38 -sice:ICE64 -sice:ICE91 -sice:ICE61 -sw1076 "$a.wixobj" -o "Vigil-Setup-$a.msi"
             if ($LASTEXITCODE) { exit 1 }

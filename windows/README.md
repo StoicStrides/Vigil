@@ -2,7 +2,7 @@
 
 The same clock as the phone's, for a laptop standing beside your monitor: the same eleven scenes and thirteen clocks, on a 16:10 touchscreen.
 
-It's one program of about SIZE MB with nothing else to install, built for ARM64 (Snapdragon) and for x64 (Intel and AMD). It needs Windows 11.
+It's one program of about 42 MB with nothing else to install, built for ARM64 (Snapdragon) and for x64 (Intel and AMD). It needs Windows 11.
 
 ## Using it
 
@@ -35,7 +35,9 @@ Unlike Android, Windows can't be told to keep one program offline by leaving out
 
 ## How it looks after the screen
 
-The time wanders 88 units to each side and 46 up and down, on two paths that take 193 and 109 minutes, which don't line up again for a fortnight. That's under 2 units, or about two thirds of a millimetre, in a minute. The trees, the planet and the black hole move too, and the black hole's bright side changes over from day to day. `art/wear.py` simulates a month: the hottest spot goes from 0.81 to 0.15, where 1 is a dot that's never off.
+The time wanders 88 units to each side and 46 up and down, on two paths that take 193 and 109 minutes, which don't line up again for a fortnight. That's under 2 units, or about two thirds of a millimetre, in a minute. The trees, the lily pads, the planet and the black hole move too, and the black hole's bright side changes over from day to day. The great moth and the black hole also sink back into the dark while nobody has written.
+
+`Vigil.exe --wear FOLDER` draws a month of real minutes in every scene, with every clock and every battery, and adds up how much light each dot gives. 1 would be a dot that's fully lit and never off. At full brightness the hottest one is 0.13 in the black hole, 0.09 in the forest and 0.06 or less everywhere else. Of the clocks, the eclipse is the hottest at 0.14, and the rest are under 0.06.
 
 ## Building it
 
