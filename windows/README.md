@@ -1,0 +1,50 @@
+# Vigil for Windows
+
+The same clock as the phone's, for a laptop standing beside your monitor. The same five scenes, on a 16:10 touchscreen.
+
+It's one program of about 28 MB with nothing else to install, built for ARM64 (Snapdragon) and for x64 (Intel and AMD). It needs Windows 11.
+
+## Using it
+
+- **Tap** a creature to read it, and tap again to put it back. **Swipe** it away to clear it from Windows too.
+- **Tap the dark** for the buttons: full messages or only names, settings, and close.
+- It works with a finger, a pen or a mouse. With a keyboard: the arrows read one after another, `Delete` clears, `N` hides messages, `S` opens the settings, `1` to `5` change scene, and `Esc` goes back or closes.
+
+## Privacy
+
+Vigil can see every notification, so it can't tell anyone about them:
+
+- There's no code in it that can go online. `ci/check.py` reads the finished program, and the build fails if it uses any part of Windows that could.
+- Messages are only ever in memory. What's kept is `%LOCALAPPDATA%\Vigil\settings.txt`: your settings, and which creature belongs to which name. Uninstalling deletes it.
+- It's made with Microsoft's own [description of Windows](https://github.com/microsoft/windows-rs) for Rust, and [image-webp](https://github.com/image-rs/image-webp) to unpack its pictures. Anything else stops the build.
+
+Unlike Android, Windows can't be told to keep one program offline by leaving out a permission. If you'd like it enforced as well as checked, block `Vigil.exe` for outgoing connections in Windows Firewall. It'll never notice.
+
+## How it stays light
+
+- **Most of the screen is true black**, so on an OLED it's switched off.
+- **With only the clock on, it draws when the minute changes** and is asleep in between.
+- **Everything's painted beforehand.** The graphics card only places the finished pictures.
+- **It holds still when another app is in front of it** on the same screen, or the screen's off, or the laptop's locked. An app on another screen makes no difference.
+- **On battery** it draws no more than 60 times a second, 30 when Windows is saving energy, and lets the screen switch off as usual.
+
+## How it looks after the screen
+
+The time wanders 88 units to each side and 46 up and down, on two paths that take 193 and 109 minutes, which don't line up again for a fortnight. That's under 2 units, or about two thirds of a millimetre, in a minute. The trees, the planet and the black hole move too, and the black hole's bright side changes over from day to day. `art/wear.py` simulates a month: the hottest spot goes from 0.81 to 0.15, where 1 is a dot that's never off.
+
+## Building it
+
+Actions builds and tests it on real ARM64 and x64 Windows for every push. To do it yourself, with Rust and Visual Studio's C++ tools:
+
+    cd windows
+    cargo test --lib
+    cargo build --release
+    python ci/check.py target/release/Vigil.exe
+
+`cargo test` also works on Linux and a Mac, for everything that isn't about Windows itself. `Vigil.exe --shots FOLDER` saves a picture of every screen.
+
+The creatures, the scenery and the numbers are the phone's own files in `app/src/main/assets`. Only the forest is painted again, because this screen is taller:
+
+    cd windows/art
+    python3 tall_wood.py    # the trees
+    python3 gaps.py         # where the gaps between them are, for src/swim.rs
