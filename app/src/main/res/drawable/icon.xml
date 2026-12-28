@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The owl in one colour, for phones that tint their icons. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#2fdfe4" android:pathData="M49,40h10v10h-10zM49,58h10v10h-10z" />
+    <path android:fillColor="#ffffff" android:pathData="M30.2,54a9.7,9.7 0 1,1 19.4,0a9.7,9.7 0 1,1 -19.4,0zM35.5,54a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM58.4,54a9.7,9.7 0 1,1 19.4,0a9.7,9.7 0 1,1 -19.4,0zM63.7,54a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0zM54,58.5c3.2,2 4.6,5.6 4,9.4c-.5,3.4 -2.2,6.6 -4,9.4c-1.8,-2.8 -3.5,-6 -4,-9.4c-.6,-3.8 .8,-7.4 4,-9.4z" />
 </vector>
