@@ -117,6 +117,10 @@ struct One {
     pace: f32,
     /// In the storm: its part of the sky, when it was last lit up, whether it should be, and which way the light came from.
     lane: Option<f32>,
+    /// How much room its name has there, which line that's on, and how many people are sharing the width.
+    space: f32,
+    line: usize,
+    sharing: usize,
     struck: f32,
     wanted: bool,
     shot: usize,
@@ -448,7 +452,7 @@ impl View {
             let mut one = One {
                 mail: m, flip: s.dir as f32, swim: s, read: 0., push: 0., drag: 0., spring: 0., held: false, tag_x: None, tag_y: 0., tag: 0., sent: 0, leaving: false, out: 0., poke: 0.,
                 body: if started && kind == Kind::Angler { 0. } else { 1. }, x: 0., y: 0., lamp: (0., 0., 0.), name: String::new(), rest: String::new(), point: 18., half: 0., named: false,
-                ink: Rgb::WHITE, close: 1., pace: 1., lane: None, struck: -99., wanted: false, shot: 2, side: 0., glow: 0., lean: -1., ringed: false,
+                ink: Rgb::WHITE, close: 1., pace: 1., lane: None, space: 220., line: 0, sharing: 1, struck: -99., wanted: false, shot: 2, side: 0., glow: 0., lean: -1., ringed: false,
             };
             choose(&mut one, &self.look, habitat);
             self.ones.push(one);
@@ -1054,9 +1058,14 @@ impl View {
         let t = self.t;
         let mut later = false;
         for o in &mut self.ones {
-            let side = (d.wide * 0.3).min(265.);
             if let Some(i) = up.iter().position(|id| *id == o.swim.id) {
-                let want = if up.len() == 1 { d.wide / 2. } else { lerp(side, d.wide - side, i as f32 / (up.len() - 1) as f32) };
+                // Names share out the whole width. If that leaves too little for each, they take turns on two lines or three.
+                let each = (d.wide - 24.) / up.len() as f32;
+                let lines = ((110. / each).ceil() as usize).clamp(1, 3);
+                let space = each * lines as f32 - 22.;
+                o.named &= (o.space - space).abs() < 0.5;
+                (o.space, o.line, o.sharing) = (space, i % lines, up.len());
+                let want = 12. + each * (i as f32 + 0.5);
                 let lane = o.lane.unwrap_or(want);
                 o.lane = Some(lane + (want - lane) * (d.dt * 6.).min(1.));
             }
@@ -1073,7 +1082,9 @@ impl View {
             }
             o.glow = v;
             let lane = o.lane.unwrap_or(d.wide / 2.);
-            o.x = lerp(lane + o.side * 0.6 + since.clamp(0., 6.) * 3.8, d.wide * 0.215, e) + o.drag * lerp(0.5, 1., e);
+            // The giants keep further in than their names, so that their clouds always reach both sides.
+            let side = (d.wide * 0.3).min(265.);
+            o.x = lerp(lane.clamp(side, d.wide - side) + o.side * 0.6 + since.clamp(0., 6.) * 3.8, d.wide * 0.215, e) + o.drag * lerp(0.5, 1., e);
             o.y = 330.;
             let shot = if e > 0.02 { 2 } else { o.shot };
             wild::clouds(d.c, &d.at, wild::storm(world, o.swim.kind, shot), o.x, blend(o.ink, d.hue, d.by), v * 0.88 * d.shown * low);
@@ -2022,7 +2033,14 @@ impl Drawing<'_> {
         o.point = if wood { 16. } else { 18. } * big;
         let all = o.mail.name.trim().to_string();
         if !wood {
-            o.name = cut(self.c, &all, Font::Regular, o.point, 220. * big);
+            let mut most = 220. * big;
+            if o.swim.kind.about().habitat == Habitat::Storm {
+                // It gets smaller first, and only what still won't fit beside its neighbours is cut short.
+                most = most.min(o.space);
+                let w = self.c.words(&all, Font::Regular, o.point).w;
+                o.point = (o.point * (most / w.max(1.)).min(1.)).max(13.);
+            }
+            o.name = cut(self.c, &all, Font::Regular, o.point, most);
             o.half = self.c.words(&o.name, Font::Regular, o.point).w / 2.;
             return;
         }
@@ -2060,7 +2078,7 @@ impl Drawing<'_> {
         let edge = o.half + if self.lens { 48. } else { 14. };
         let x = match o.lane {
             _ if wood => o.x,
-            Some(lane) if habitat == Habitat::Storm => (lane + o.side * 0.3 + self.dx * 0.3).clamp(edge, (self.wide - edge).max(edge)),
+            Some(lane) if habitat == Habitat::Storm => (lane + o.side * 0.3 / o.sharing.max(3) as f32 * 3. / 2. + self.dx * 0.12).clamp(edge, (self.wide - edge).max(edge)),
             _ => o.x.clamp(edge, (self.wide - edge).max(edge)),
         };
         let quick = (self.dt * 2.2).min(1.);
@@ -2078,8 +2096,8 @@ impl Drawing<'_> {
                     under
                 }
             }
-            Habitat::Storm if world == World::Gale => 377. + self.dy * 0.3,
-            Habitat::Storm => 536. + self.dy * 0.3,
+            Habitat::Storm if world == World::Gale => 377. + self.dy * 0.3 - 25. * o.line as f32,
+            Habitat::Storm => 536. + self.dy * 0.3 + 25. * o.line as f32,
             Habitat::Pond => (o.y + 38. + 70. * o.swim.heading.sin().abs() * o.close).clamp(top + 26., low - 16.),
             Habitat::Moth if world == World::Great => {
                 let up = o.swim.slot < 2;
@@ -2728,5 +2746,37 @@ mod tests {
             }
         }
         assert!(short.is_empty(), "{short:#?}");
+    }
+
+    #[test]
+    fn names_in_a_storm_never_run_into_each_other() {
+        let long = ["Alex", "Family group", "Christopher Montgomery-Featherstonehaugh", "Neighbourhood Watch Committee", "Mum", "Supercalifragilistic", "Book club", "Dr Oluwaseun Adeyemi-Clarke"];
+        for world in [World::Clouds, World::Gale] {
+            for (w, h) in [(2880., 1800.), (1800., 2880.), (1920., 1080.)] {
+                for people in [2, 3, 6, 8] {
+                    for text_size in [100, 140] {
+                        let mut t = Test::new(world, 0);
+                        t.v.resize(w, h);
+                        t.change(|l| l.text_size = text_size);
+                        let mail = |n: usize| Mail { key: format!("k{n}"), name: long[n].into(), lines: vec!["x".into()], ids: vec![], time: n as i64 };
+                        t.v.set_mail((0..people).map(mail).collect());
+                        for _ in 0..12 {
+                            t.run(5.);
+                            let v = &t.v;
+                            assert_eq!(people, v.ones.len());
+                            for (i, a) in v.ones.iter().enumerate() {
+                                let x = a.tag_x.unwrap();
+                                assert!(x - a.half > 0. && x + a.half < v.wide, "{} is off the side", a.name);
+                                assert!(a.name.chars().count() > 3 || a.name.len() == a.mail.name.len(), "{} is all that's left of {}", a.name, a.mail.name);
+                                for b in &v.ones[i + 1..] {
+                                    let apart = (x - b.tag_x.unwrap()).abs() - a.half - b.half;
+                                    assert!(apart > 6. || (a.tag_y - b.tag_y).abs() > a.point.max(b.point) * 0.9, "{} and {} are {apart:.0} apart, {world:?} {w} x {h}", a.name, b.name);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
