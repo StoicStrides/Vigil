@@ -67,7 +67,7 @@ fun jet(t: Float): Float { val c = (t / JET).mod(1f); return if (c < .1f) c / .1
 /** The trees, which are as black as everything else. You only know they're there when something goes behind one. */
 object Trees {
     /** Where each one is, as a share of the width, how wide it is, and how far it leans from bottom to top. */
-    val all = listOf(floatArrayOf(.07f, 19f, 9f), floatArrayOf(.205f, 11f, -7f), floatArrayOf(.335f, 27f, 5f), floatArrayOf(.52f, 13f, -10f), floatArrayOf(.665f, 23f, 8f), floatArrayOf(.80f, 10f, -5f), floatArrayOf(.945f, 25f, -8f))
+    val all = listOf(floatArrayOf(.07f, 19f, 9f), floatArrayOf(.205f, 11f, -7f), floatArrayOf(.36f, 27f, 5f), floatArrayOf(.545f, 13f, -10f), floatArrayOf(.70f, 23f, 8f), floatArrayOf(.945f, 25f, -8f))
     fun middle(t: FloatArray, wide: Float, y: Float) = t[0] * wide + t[2] * (.5f - y / TALL)
     fun hides(x: Float, y: Float, wide: Float, reach: Float) = all.any { abs(x - middle(it, wide, y)) < it[1] + reach }
 }
@@ -171,7 +171,7 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
         if (kind == Kind.OTHER) return
         staring -= dt; left -= dt
         val walk = when (kind) { Kind.FOX -> 24f; Kind.WOLF -> 16f; Kind.LYNX -> 12f; else -> 8f }
-        val hidden = Trees.hides(x, y, wide, kind.front * size * .9f) || x < 50 || x > wide - 50
+        val hidden = Trees.hides(x + dir * pace * .3f, y, wide, kind.front * size * .74f) || x < 50 || x > wide - 50
         // A lynx creeps, then all at once it doesn't.
         dash = max(0f, dash - dt); val want = if (dash > 0) 58f else if (staring > 0 && !hidden) 0f else walk
         pace += (want - pace) * min(1f, dt * if (dash > 0) 7f else 2.2f)

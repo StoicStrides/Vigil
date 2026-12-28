@@ -169,7 +169,8 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         val lift = look.darkest + (look.brightest - look.darkest) * (.5f - .5f * cos(f * 2 * PI.toFloat()))
         var level = if (off) lerp(look.steady, lift, amp) else lerp(look.darkest, lift, amp)
         level *= lerp(1f, lerp(.5f, 1f, look.nightLevel), night)
-        val tone = if (off) hues.last() else blend(hues[(i - 1).mod(hues.size)], hues[i.mod(hues.size)], 1 - (1 - unit(f / .22f)).let { it * it * it })
+        // At rest it settles back to the colour that it's known by.
+        val tone = if (off) hues.last() else blend(hues.last(), blend(hues[(i - 1).mod(hues.size)], hues[i.mod(hues.size)], 1 - (1 - unit(f / .22f)).let { it * it * it }), amp)
         val hue = blend(tone, look.nightColour, night)
 
         val company = ones.any { !it.leaving && it.sent == 0 }; high = ease(high, if (company || look.world.clock.second < 100 || look.world == World.ORBIT) 0f else 1f, dt, 1.4f)

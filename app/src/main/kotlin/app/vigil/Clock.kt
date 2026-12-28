@@ -124,11 +124,16 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
     }
 
     companion object {
+        /** The slowest of the screen's rates that's still enough, or its fastest if none is. 0 is for when hardly anything changes. */
+        fun rate(all: List<Float>, want: Int): Float? = if (want == 0) all.minOrNull() else all.filter { it > want - 2 }.minOrNull() ?: all.maxOrNull()
+
         /** The fastest that the screen can go while anything's moving, and the slowest while only the clock is on. */
         fun pace(w: Window, want: Int) {
             val screen = w.decorView.display ?: return; val now = screen.mode
-            val same = screen.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.sortedBy { it.refreshRate }
-            val best = (if (want == 0) same.firstOrNull() else same.firstOrNull { it.refreshRate > want - 2 } ?: same.lastOrNull()) ?: return
+            // Only between speeds that the screen can change without a flicker, if it says which those are.
+            val smooth = now.alternativeRefreshRates
+            val same = screen.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight && (smooth.isEmpty() || it.modeId == now.modeId || smooth.any { r -> r == it.refreshRate }) }
+            val rate = rate(same.map { it.refreshRate }, want) ?: return; val best = same.first { it.refreshRate == rate }
             if (w.attributes.preferredDisplayModeId != best.modeId) w.attributes = w.attributes.apply { preferredDisplayModeId = best.modeId; preferredRefreshRate = best.refreshRate }
             if (android.os.Build.VERSION.SDK_INT >= 35) w.setFrameRatePowerSavingsBalanced(want == 0)
         }

@@ -26,7 +26,7 @@ class Store private constructor(private val prefs: SharedPreferences) {
     var colours: List<Int>
         get() = prefs.getString("colours:" + scene, null)?.split(",")?.mapNotNull { it.toIntOrNull() }?.ifEmpty { null } ?: world.colours
         set(v) = prefs.edit().putString("colours:" + scene, v.joinToString(",")).apply()
-    var darkest by number("darkest", 42)
+    var darkest by number("darkest", 55)
     var brightest by number("brightest", 100)
     var breath by number("breath", 8)
     var weight by number("weight", 200)
