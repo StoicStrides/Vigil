@@ -52,6 +52,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         var body = 1f
         var x = 0f; var y = 0f
         var name = ""; var half = 0f; var named: Mail? = null
+        val tint = Tint()
     }
 
     private val store = Store.of(context)
@@ -73,7 +74,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
 
     private var K = 1f; private var wide = 880f
     private var last = 0L; private var noticed = SystemClock.uptimeMillis(); private var touched = 0L; private var started = false
-    private var amp = 1f; private var phase = .4f; private var high = 1f; private var place = 0f
+    private var amp = 1f; private var phase = look.colours.size - .6f; private var high = 1f; private var place = 0f
     /** Lighting up, and the light that runs across the numbers when something happens. */
     private var lit = 0f; private var sweep = 2f; private var sweepWay = 1
     private var minute = -1L; private var text = ""; private var before = ""; private var change = 1f; private var today = ""
@@ -83,10 +84,10 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
     private val medium = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = resources.getFont(R.font.saira_500) }
     private val body = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = resources.getFont(R.font.saira_300) }
     private val pic = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG); private val plain = Paint(Paint.FILTER_BITMAP_FLAG); private val glass = Paint(Paint.FILTER_BITMAP_FLAG)
-    private var glassHue = 0; private var glassGain = -1f; private var tintHue = 0; private var tintBy = -1f; private var tintGain = -1f
+    private var glassHue = 0; private var glassGain = -1f; private val scenery = Tint()
     private val again = Runnable { invalidate() }
     private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key != "who" && key != "session") { val was = look; look = Look(store); if (look.world != was.world) { ones.clear(); reading = null; started = false; lit = 0f; sync() }; if (demo) { shimmer(1); noticed = SystemClock.uptimeMillis() } }
+        if (key != "who" && key != "session") { val was = look; look = Look(store); if (look.world != was.world) { ones.clear(); reading = null; started = false; lit = 0f; phase = look.colours.size - .6f; sync() }; if (demo) { shimmer(1); noticed = SystemClock.uptimeMillis() } }
         wake()
     }
     private val arrived: () -> Unit = { sync() }
@@ -140,11 +141,14 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         wake()
     }
 
+    /** For trying it out: opens one of the examples as though it had been tapped. */
+    fun peek(i: Int) { ones.getOrNull(i)?.let { open(it) } }
+
     private fun lay() {
         val o = reading ?: return
         val hide = look.namesOnly || (dark && look.night && look.nightShow != "same")
         val words = if (hide) "Hidden while only names are showing." else o.mail.lines.joinToString("\n"); val w = (wide * .49f * K).toInt()
-        for (size in SIZES) { body.textSize = size * K; page = StaticLayout.Builder.obtain(words, 0, words.length, body, w).setLineSpacing(0f, 1.2f).setIncludePad(false).setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED).build(); if (page!!.height <= 236 * K) break }
+        for (size in SIZES) { body.textSize = size * K; page = StaticLayout.Builder.obtain(words, 0, words.length, body, w).setLineSpacing(0f, .87f).setIncludePad(false).setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED).build(); if (page!!.height <= 236 * K) break }
     }
 
     // Drawing
@@ -164,7 +168,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         val hues = look.colours; val i = floor(phase).toInt(); val f = phase - i; val off = look.pulse == "off"
         val lift = look.darkest + (look.brightest - look.darkest) * (.5f - .5f * cos(f * 2 * PI.toFloat()))
         var level = if (off) lerp(look.steady, lift, amp) else lerp(look.darkest, lift, amp)
-        level *= lerp(1f, lerp(.3f, 1f, look.nightLevel), night)
+        level *= lerp(1f, lerp(.5f, 1f, look.nightLevel), night)
         val tone = if (off) hues.last() else blend(hues[(i - 1).mod(hues.size)], hues[i.mod(hues.size)], 1 - (1 - unit(f / .22f)).let { it * it * it })
         val hue = blend(tone, look.nightColour, night)
 
@@ -181,7 +185,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
 
         c.save(); c.scale(K, K)
         val by = if (look.matching) 1f else night; val shown = soft((lit - .25f) / .6f)
-        if (look.world.clock.second < 100 || look.world == World.ORBIT) { if (want > 0 || amp > 0 || look.moving && company) place += dt; tintGlass(hue, 0f); pic.colorFilter = if (by > 0) tinted(hue, by, 0f) else null; places.draw(c, wide, place, dx, dy, level, (1 - soft(open)) * shown, pic, glass) }
+        if (look.world.clock.second < 100 || look.world == World.ORBIT) { if (want > 0 || amp > 0 || look.moving && company) place += dt; tintGlass(hue, 0f); pic.colorFilter = scenery.of(hue, by, 0f, 1f); places.draw(c, wide, place, dx, dy, level, (1 - soft(open)) * shown, pic, glass) }
         for (o in ones) if (o.swim.near < .8f) draw(c, o, cx, cy, level, hue, by, shown)
         if (look.world == World.FOREST) { for (o in ones) if (o.read < .02f) draw(c, o, cx, cy, level, hue, by, shown); if (ones.isNotEmpty() && open < .98f) faces.trees(c, wide) }
         time(c, cx, cy, size, hue, level, open)
@@ -226,8 +230,10 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         val goalY = when (k) { Kind.JELLY -> 148f; Kind.STAG -> 252f; Kind.OWL, Kind.FOX -> 222f; Kind.WOLF, Kind.LYNX -> 214f; else -> 205f }
         // The others move aside while you read.
         val aside = if (o.push > 0) sign(s.x - wide * .3f).let { if (it == 0f) 1f else it } * 120 * o.push * o.push else 0f
-        o.x = lerp(s.x + aside, wide * .215f, e) + o.drag; o.y = lerp(s.y, goalY, e) - abs(o.drag) * .05f
-        var a = shown * lerp(.52f + .48f * level, 1f, e) * lerp(lerp(.72f, 1f, unit((s.near - .74f) / .26f)), 1f, e) * (1 - soft(o.push)); var tilt = s.pitch; var x = o.x; var y = o.y; var bodyA = o.body
+        o.x = lerp(s.x + aside, wide * .215f + when (k) { Kind.COMET -> 118f; Kind.SQUID -> 34f; else -> 0f }, e) + o.drag; o.y = lerp(s.y, goalY, e) - abs(o.drag) * .05f
+        // Dimmer ones are darker, not see-through.
+        val shine = lerp(.52f + .48f * level, 1f, e) * lerp(lerp(.72f, 1f, unit((s.near - .74f) / .26f)), 1f, e) * lerp(1f, lerp(.45f, 1f, look.nightLevel), night)
+        var a = shown * (1 - soft(o.push)); var tilt = s.pitch; var x = o.x; var y = o.y; var bodyA = o.body
         if (o.sent != 0 || o.leaving) {
             val q = o.out; val w = if (o.sent != 0) o.sent else 0; a *= 1 - soft((q - .55f) / .45f)
             if (o.sent != 0) when (k) {
@@ -247,14 +253,13 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
             }
         }
         if (look.nightShow == "nothing") a *= 1 - night
-        a *= lerp(1f, lerp(.45f, 1f, look.nightLevel), night)
-        if (a < .01f || by > 0 && tintHue == 0 && false) return
-        pic.colorFilter = tinted(hue, by, o.poke * (1 - e) * .5f + o.poke * e * .18f)
-        val far = when (k) { Kind.STAG -> 1.24f; Kind.OTHER -> 2.5f; Kind.OWL -> 1.5f; Kind.FOX, Kind.WOLF, Kind.LYNX -> 1.46f; Kind.STATION, Kind.RINGED, Kind.GALAXY -> 1.36f; Kind.ASTRONAUT -> 1.5f; Kind.COMET -> 1.05f; else -> 1.55f * k.size }
+        if (a < .01f) return
+        pic.colorFilter = o.tint.of(hue, by, o.poke * (1 - e) * .5f + o.poke * e * .18f, shine)
+        val far = when (k) { Kind.STAG -> 1.24f; Kind.OTHER -> 2.5f; Kind.OWL -> 1.5f; Kind.FOX, Kind.WOLF, Kind.LYNX -> 1.46f; Kind.STATION, Kind.RINGED, Kind.GALAXY -> 1.7f; Kind.ASTRONAUT -> 1.8f; Kind.PROBE -> 1.45f; Kind.COMET -> 1.05f; Kind.WHALE -> 1.28f; else -> 1.55f * k.size }
         val size = lerp(s.size, far, e) * (1 + .05f * sin(o.poke * PI.toFloat()))
         if (wood) {
             // A touch lifts the face out of the dark for a moment.
-            val seen = max(soft((o.read - .12f) / .88f), max(.05f * level, .30f * o.poke) * (1 - e)) * a; c.save(); c.translate(x, y); c.rotate(tilt * (1 - .7f * e)); c.scale(size, size); faces.draw(c, s, a * if (k == Kind.OTHER && o.sent != 0) 1 - soft(o.out * 1.6f) else 1f, seen, unit(.5f + (cx - x) / 500), pic); c.restore(); return
+            val seen = max(soft((o.read - .12f) / .88f), max(.05f * level, .30f * o.poke) * (1 - e)) * a; c.save(); c.translate(x, y); c.rotate(tilt * (1 - .7f * e)); c.scale(size, size); faces.draw(c, s, a * if (k == Kind.OTHER && o.sent != 0) 1 - soft(o.out * 1.6f) else 1f, shine, seen, unit(.5f + (cx - x) / 500), pic); c.restore(); return
         }
         if (!art.has(k)) return
         val turn = tilt * if (s.pitch > 180) 1f else 1f; val spin = lerp(turn, if (k.turns) 0f else if (abs(turn.mod(360f)) > 180) 360f + 0f * turn else 0f, e); val flip = if (abs(o.flip) < .06f) .06f * sign(o.flip + 1e-6f) else o.flip
@@ -316,14 +321,18 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         m[18] = 1f; glass.colorFilter = ColorMatrixColorFilter(ColorMatrix(m))
     }
 
-    private var lastTint: ColorMatrixColorFilter? = null
     /** Shows a creature in one colour, by how bright each part of it is, and brighter while [gain] lasts. Black stays black. */
-    private fun tinted(hue: Int, by: Float, gain: Float): ColorMatrixColorFilter? {
-        val g = (gain * 30).toInt() / 30f; if (by <= 0 && g <= 0) return null
-        if (hue == tintHue && by == tintBy && g == tintGain) return lastTint
-        tintHue = hue; tintBy = by; tintGain = g; m.fill(0f)
-        for (r in 0..2) { val h = (if (r == 0) Color.red(hue) else if (r == 1) Color.green(hue) else Color.blue(hue)) / 255f; for (q in 0..2) m[r * 5 + q] = ((if (r == q) 1 - by else 0f) + by * 1.3f * h * LUM[q]) * (1 + g * 1.4f) }
-        m[18] = 1f; return ColorMatrixColorFilter(ColorMatrix(m)).also { lastTint = it }
+    private class Tint {
+        private val m = FloatArray(20)
+        private var hue = 0; private var by = -1f; private var by2 = 0f; private var last: ColorMatrixColorFilter? = null
+        fun of(hue: Int, by: Float, gain: Float, shine: Float): ColorMatrixColorFilter? {
+            // In steps too small to see, so that a new one isn't needed every time.
+            val times = ((1 + gain * 1.4f) * shine * 64).toInt() / 64f; if (by <= 0 && times == 1f) return null
+            if ((by <= 0 || hue == this.hue) && by == this.by && times == by2) return last
+            this.hue = hue; this.by = by; by2 = times; m.fill(0f)
+            for (r in 0..2) { val h = (if (r == 0) Color.red(hue) else if (r == 1) Color.green(hue) else Color.blue(hue)) / 255f; for (q in 0..2) m[r * 5 + q] = ((if (r == q) 1 - by else 0f) + by * 1.3f * h * LUM[q]) * times }
+            m[18] = 1f; return ColorMatrixColorFilter(ColorMatrix(m)).also { last = it }
+        }
     }
 
     // Touch

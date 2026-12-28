@@ -35,7 +35,7 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
     private val strip = LinearLayout(context).apply { gravity = Gravity.CENTER; visibility = GONE }
     private val inside = FrameLayout(context)
     private val sensors = context.getSystemService(SensorManager::class.java)
-    private var lux = -1f; private var darkSince = 0L; private var lightSince = 0L; private var quarter = 90f
+    private var seen = 0f; private var lux = -1f; private val settle = Runnable { judge() }; private var darkSince = 0L; private var lightSince = 0L; private var quarter = 90f
     private val hide = Runnable { strip.animate().alpha(0f).setDuration(250).withEndAction { strip.visibility = GONE } }
 
     init {
@@ -89,7 +89,7 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
         shine()
     }
 
-    fun stop() { sensors.unregisterListener(this); runCatching { context.unregisterReceiver(battery) }; Session.end(store) }
+    fun stop() { sensors.unregisterListener(this); removeCallbacks(settle); runCatching { context.unregisterReceiver(battery) }; Session.end(store) }
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) {
@@ -98,11 +98,20 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
             if (abs(e.values[0]) > 3) { quarter = if (e.values[0] > 0) 90f else -90f; requestLayout() }
             sensors.unregisterListener(this, e.sensor); return
         }
-        val now = SystemClock.elapsedRealtime(); lux = if (lux < 0) e.values[0] else lux + (e.values[0] - lux) * .4f
+        seen = e.values[0]; judge()
+    }
+
+    /** The sensor only speaks when the light changes, so this carries on by itself until it has made up its mind. */
+    private fun judge() {
+        val now = SystemClock.elapsedRealtime(); lux = if (lux < 0) seen else lux + (seen - lux) * .4f; if (abs(lux - seen) < .3f + seen * .02f) lux = seen
         // Waits a few seconds and leaves a gap between the two, so that a passing shadow doesn't set it off.
-        if (lux < store.nightLux) { lightSince = 0; if (darkSince == 0L) darkSince = now; if (now - darkSince > 2500) sky.dark = true }
-        else { darkSince = 0; if (lux > store.nightLux * 1.5f + 2) { if (lightSince == 0L) lightSince = now; if (now - lightSince > 2500) sky.dark = false } }
-        shine()
+        val dim = lux < store.nightLux; val clear = lux > store.nightLux * 1.5f + 2
+        if (!dim) darkSince = 0 else if (darkSince == 0L) darkSince = now
+        if (!clear) lightSince = 0 else if (lightSince == 0L) lightSince = now
+        if (dim && now - darkSince > 2500) sky.dark = true
+        if (clear && now - lightSince > 2500) sky.dark = false
+        shine(); removeCallbacks(settle)
+        if (lux != seen || dim && !sky.dark || clear && sky.dark) postDelayed(settle, 600)
     }
 
     /** Sets how bright the screen is, from how bright the room is. */
@@ -159,6 +168,7 @@ class ClockActivity : Activity() {
         screen = ClockScreen(this, window, demo, { startActivity(Intent(this, SettingsActivity::class.java)) }, { finish() })
         setContentView(screen); ClockScreen.prepare(window)
         if (demo) screen.sky.samples = NightView.SAMPLES.take(intent.getIntExtra("many", 3))
+        val peek = intent.getIntExtra("peek", -1); if (demo && peek >= 0) screen.sky.postDelayed({ screen.sky.peek(peek) }, 6000)
         byCharger = intent.getBooleanExtra("charger", false)
         if (byCharger) registerReceiver(unplugged, IntentFilter(Intent.ACTION_POWER_DISCONNECTED))
     }

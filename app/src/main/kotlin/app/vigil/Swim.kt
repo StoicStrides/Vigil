@@ -19,13 +19,13 @@ fun unit(v: Float) = min(1f, max(0f, v))
 
 enum class Habitat { SEA, SPACE, WOOD }
 
-/** The scenes. [paths] are how high up things cross, with the best first, and [clock] is where the time goes and how big. */
+/** The scenes. [paths] are how high up things cross, with the best first, and [clock] is where the time goes and how big. The last of its [colours] is the one it rests on. */
 enum class World(val label: String, val habitat: Habitat, val colours: List<Int>, val paths: List<Float>, val clock: Pair<Float, Float>) {
-    OCEAN("Ocean", Habitat.SEA, listOf(0xFF2FDFE4.toInt(), 0xFF3F86FF.toInt(), 0xFF9A63FF.toInt()), listOf(300f, 252f, 64f, 158f), 150f to 172f),
-    DEEP("Deep space", Habitat.SPACE, listOf(0xFF6F92FF.toInt(), 0xFFC66BFF.toInt(), 0xFFFF9A5C.toInt()), listOf(296f, 246f, 70f, 158f), 150f to 172f),
-    ORBIT("Planetrise", Habitat.SPACE, listOf(0xFF4FA8FF.toInt(), 0xFFFFAE5C.toInt()), listOf(222f, 66f, 140f), 146f to 172f),
-    HOLE("Event horizon", Habitat.SPACE, listOf(0xFFFFA94F.toInt(), 0xFFFF6F4A.toInt(), 0xFFB185FF.toInt()), listOf(338f, 62f, 200f), 152f to 78f),
-    FOREST("Forest", Habitat.WOOD, listOf(0xFFFFB054.toInt(), 0xFF8FD66A.toInt(), 0xFFBFD3E6.toInt()), listOf(300f, 252f, 214f), 146f to 172f);
+    OCEAN("Ocean", Habitat.SEA, listOf(0xFF9A63FF.toInt(), 0xFF3F86FF.toInt(), 0xFF2FDFE4.toInt()), listOf(300f, 252f, 64f, 158f), 150f to 172f),
+    DEEP("Deep space", Habitat.SPACE, listOf(0xFFFF9A5C.toInt(), 0xFFC66BFF.toInt(), 0xFF6F92FF.toInt()), listOf(304f, 258f, 62f, 158f), 150f to 172f),
+    ORBIT("Planetrise", Habitat.SPACE, listOf(0xFFFFAE5C.toInt(), 0xFF4FA8FF.toInt()), listOf(240f, 58f, 140f), 146f to 172f),
+    HOLE("Event horizon", Habitat.SPACE, listOf(0xFFB185FF.toInt(), 0xFFFF6F4A.toInt(), 0xFFFFA94F.toInt()), listOf(338f, 62f, 200f), 152f to 78f),
+    FOREST("Forest", Habitat.WOOD, listOf(0xFFFFB054.toInt(), 0xFF8FD66A.toInt(), 0xFFBFD3E6.toInt()), listOf(306f, 264f, 234f), 146f to 172f);
 
     val id get() = name.lowercase()
     val kinds get() = Kind.entries.filter { it.habitat == habitat }
@@ -47,12 +47,12 @@ enum class Kind(val habitat: Habitat, val label: String, val back: Float, val fr
     COMET(Habitat.SPACE, "Comet", 236f, 14f, 26f, 66f, .66f, 36f, 0xFFBDF1FF.toInt()),
     GALAXY(Habitat.SPACE, "Far galaxy", 96f, 96f, 56f, 56f, .62f, 48f, 0xFFFFD5A6.toInt(), false),
 
-    FOX(Habitat.WOOD, "Fox", 44f, 44f, 24f, 24f, .84f, 34f, 0xFFFFA64A.toInt(), false),
-    OWL(Habitat.WOOD, "Eagle owl", 50f, 50f, 34f, 24f, .8f, 36f, 0xFFFFB02E.toInt(), false),
-    WOLF(Habitat.WOOD, "Wolf", 44f, 44f, 28f, 20f, .92f, 32f, 0xFFF6E08A.toInt(), false),
-    LYNX(Habitat.WOOD, "Lynx", 46f, 46f, 28f, 26f, .84f, 34f, 0xFFB8F07A.toInt(), false),
-    STAG(Habitat.WOOD, "Stag", 52f, 52f, 34f, 20f, .84f, 30f, 0xFF86F0DC.toInt(), false),
-    OTHER(Habitat.WOOD, "Something else", 38f, 38f, 18f, 18f, .8f, 30f, 0xFFD8ECFA.toInt(), false);
+    FOX(Habitat.WOOD, "Fox", 44f, 44f, 24f, 24f, 1.04f, 34f, 0xFFFFA64A.toInt(), false),
+    OWL(Habitat.WOOD, "Eagle owl", 50f, 50f, 34f, 24f, .82f, 35f, 0xFFFFB02E.toInt(), false),
+    WOLF(Habitat.WOOD, "Wolf", 44f, 44f, 28f, 20f, 1.12f, 32f, 0xFFF6E08A.toInt(), false),
+    LYNX(Habitat.WOOD, "Lynx", 46f, 46f, 28f, 26f, 1.02f, 34f, 0xFFB8F07A.toInt(), false),
+    STAG(Habitat.WOOD, "Stag", 52f, 52f, 34f, 20f, 1.02f, 30f, 0xFF86F0DC.toInt(), false),
+    OTHER(Habitat.WOOD, "Something else", 38f, 38f, 18f, 18f, 1.02f, 30f, 0xFFD8ECFA.toInt(), false);
 
     val id get() = name.lowercase()
 }
@@ -121,7 +121,7 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
             near = 1f; dir = if (path > wide / 2) -1 else 1; size = kind.size
             return
         }
-        val ways = when (kind) { Kind.OWL -> listOf(64f); Kind.STAG -> listOf(230f, 262f); Kind.OTHER -> listOf(196f, 120f); else -> world.paths }
+        val ways = when (kind) { Kind.OWL -> listOf(44f); Kind.STAG -> listOf(240f, 270f); Kind.OTHER -> listOf(196f, 120f); else -> world.paths }
         val i = ways.indices.minBy { i -> others.count { it !== this && it.kind != Kind.JELLY && abs(it.path - ways[i]) < 30 } * 6 + i * 2.4f + rnd.nextFloat() * 2 }
         path = ways[i] + if (kind == Kind.OWL) 0f else rnd.nextFloat() * 14 - 7
         near = if (world == World.HOLE) .74f else if (kind.habitat == Habitat.WOOD) 1f else when (i) { ways.size - 1 -> .74f; ways.size - 2 -> .86f; else -> 1f }
@@ -136,8 +136,8 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
 
     /** An owl doesn't cross. It shuts its eyes on one branch and opens them on another. */
     private fun perch(others: List<Swimmer>) {
-        val was = x; x = (0..30).map { wide * (.1f + .8f * rnd.nextFloat()) }.filter { !Trees.hides(it, 64f, wide, 34f) && abs(it - was) > wide * .2f }.minByOrNull { at -> others.count { it !== this && abs(it.x - at) < 110 && it.y < 130 } } ?: (wide * .28f)
-        path = 58f + rnd.nextFloat() * 22; y = path; left = 22 + rnd.nextFloat() * 26
+        val was = x; x = (0..30).map { wide * (.1f + .8f * rnd.nextFloat()) }.filter { !Trees.hides(it, 44f, wide, 34f) && abs(it - was) > wide * .2f }.minByOrNull { at -> others.count { it !== this && abs(it.x - at) < 110 && it.y < 130 } } ?: (wide * .28f)
+        path = 41f + rnd.nextFloat() * 7; y = path; left = 22 + rnd.nextFloat() * 26
     }
 
     /** True once there's nothing of it left on the screen. */

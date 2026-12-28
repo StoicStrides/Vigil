@@ -25,6 +25,7 @@ def face(kind, page):
     yy, xx = np.mgrid[0:H * FINE, 0:W * FINE].astype(np.float32); X = xx / FINE - OX; Y = yy / FINE - OY; nx, ny = m["nose"]
     if kind == "owl":                                            # feathers spread from each eye, then fall away down the head
         q = [np.stack([X - s * ex, Y - ey], -1) for s in (1, -1)]; d = [np.linalg.norm(v, axis=-1) for v in q]; w = np.clip((37 - np.minimum(*d)) / 6, 0, 1)[..., None]; near = np.where((d[0] < d[1])[..., None], q[0], q[1]); out = np.stack([X * .7, (Y + 60) * .75 + 6], -1); flow = near * w + out * (1 - w); up = (Y < -44) * np.clip((np.abs(X) - 20) / 14, 0, 1); flow = flow * (1 - up[..., None]) + np.stack([X * .45, -np.abs(X) * 1.1], -1) * up[..., None]; key = np.minimum(*d) + 20
+        crown = (np.clip((-40 - Y) / 9, 0, 1) * np.clip((24 - np.abs(X)) / 8, 0, 1))[..., None]; flow = flow * (1 - crown) + np.stack([X * .55, np.full_like(Y, -24)], -1) * crown      # and sweep back over the crown
         flow = flow / (np.linalg.norm(flow, axis=-1, keepdims=True) + 1e-3) * key[..., None]
     else:
         flow = np.stack([X - nx, Y - ny], -1); side = np.clip((np.abs(X) - 30) / 24, 0, 1) * np.clip((Y + 24) / 30, 0, 1); flow[..., 1] += side * (34 if kind == "lynx" else 18)

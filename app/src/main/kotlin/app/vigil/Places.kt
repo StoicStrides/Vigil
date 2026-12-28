@@ -66,15 +66,15 @@ class Faces(private val assets: AssetManager, private val ready: () -> Unit) {
     private fun pupil(k: Kind) = when (k) { Kind.FOX -> .17f to .74f; Kind.WOLF -> .30f to .30f; Kind.LYNX -> .24f to .24f; Kind.STAG -> .62f to .30f; Kind.OWL -> .34f to .34f; else -> .10f to .62f }
 
     /** [seen] is how far it has come out of the dark, and [right] is how much of the light comes from the right. */
-    fun draw(c: Canvas, s: Swimmer, alpha: Float, seen: Float, right: Float, paint: Paint) {
+    fun draw(c: Canvas, s: Swimmer, alpha: Float, shine: Float, seen: Float, right: Float, paint: Paint) {
         val one = loaded[s.kind] ?: return; val ex = one.at[8]; val ey = one.at[9]; val ew = one.at[10]; val eh = one.at[11]; val r = max(ew, eh) * .99f; val (pw, ph) = pupil(s.kind); val w = s.wideEyed
         for (side in EYES) {
             // One of these isn't quite in time with itself.
             val shut = if (s.kind == Kind.OTHER && side < 0) unit(s.shut * 1.5f - .4f) else s.shut
             val x = side * ex; val gx = x + s.lookX * r * .20f; val gy = ey + s.lookY * r * .14f
             paint.alpha = (alpha * 255).toInt(); box.set(gx - r, gy - r, gx + r, gy + r); c.drawBitmap(one.eye, null, box, paint)
-            val px = r * lerp(pw, max(pw, .58f), w * w); val py = r * lerp(ph, max(ph, .66f), w * w); c.drawOval(gx - px, gy - py, gx + px, gy + py, black)
-            glint.alpha = (alpha * 235 * (1 - unit(shut * 2))).toInt(); c.drawCircle(x - r * .34f + s.lookX, ey - r * .34f, r * .105f, glint); glint.alpha = (alpha * 70 * (1 - unit(shut * 2))).toInt(); c.drawCircle(x + r * .30f, ey + r * .36f, r * .07f, glint)
+            val px = r * lerp(pw, if (s.kind == Kind.OTHER) .22f else max(pw, .58f), w * w); val py = r * lerp(ph, max(ph, .66f), w * w); c.drawOval(gx - px, gy - py, gx + px, gy + py, black)
+            glint.alpha = (alpha * shine * 235 * (1 - unit(shut * 2))).toInt(); c.drawCircle(x - r * .34f + s.lookX, ey - r * .34f, r * .105f, glint); glint.alpha = (alpha * shine * 70 * (1 - unit(shut * 2))).toInt(); c.drawCircle(x + r * .30f, ey + r * .36f, r * .07f, glint)
             if (shut > .02f) { val h = max(eh, r * .8f) * 1.08f; if (seen > .1f) black.color = LID[s.kind.ordinal - Kind.FOX.ordinal].let { Color.rgb((Color.red(it) * seen).toInt(), (Color.green(it) * seen).toInt(), (Color.blue(it) * seen).toInt()) }; c.drawRect(x - r * 1.2f, ey - h * 1.2f, x + r * 1.2f, ey - h + h * 1.62f * shut, black); c.drawRect(x - r * 1.2f, ey + h - h * .40f * shut, x + r * 1.2f, ey + h * 1.2f, black); black.color = Color.BLACK }
         }
         box.set(one.at[4], one.at[5], one.at[4] + one.at[6], one.at[5] + one.at[7]); c.drawBitmap(one.dark, null, box, cover)
