@@ -4,6 +4,7 @@
 //!     Vigil.exe --wait                 waits to be needed, if that's switched on in its settings
 //!     Vigil.exe --demo                 opens it with examples
 //!     Vigil.exe --check FILE SECONDS   runs for a while, then writes down how it went
+//!     Vigil.exe --top                  stays in front of everything, for tests
 //!     Vigil.exe --goodbye              takes away its settings, for the uninstaller
 //!     Vigil.exe --shots FOLDER [WIDE HIGH] [--only NAME]  saves a picture of every screen, or of some
 //!     Vigil.exe --wear FOLDER          works out how evenly a month of the clock wears the screen
@@ -36,7 +37,7 @@ fn main() {
     }
     let check = after("--check", 1).map(|f| (f.into(), after("--check", 2).and_then(|s| s.parse().ok()).unwrap_or(10.)));
     let quiet = check.is_some() || has("--wait");
-    if let Err(e) = shell::run(shell::Orders { wait: has("--wait"), check, demo: has("--demo") }) {
+    if let Err(e) = shell::run(shell::Orders { wait: has("--wait"), check, demo: has("--demo"), top: has("--top") }) {
         if !quiet {
             shell::sorry(&e);
         }

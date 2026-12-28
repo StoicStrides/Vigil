@@ -89,6 +89,8 @@ if (-not $to) { "NOTE: this computer's screen can't change size, so this part sa
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Threading;
 public static class Hands {
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr w, System.Text.StringBuilder s, int n);
+  public static string Under(int x, int y) { var s = new System.Text.StringBuilder(200); GetClassNameW(WindowFromPoint(new Point { x = x, y = y }), s, 200); return s.ToString(); }
   [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
@@ -118,22 +120,25 @@ function Kept($what) { Start-Sleep 2; $t = Get-Content (Join-Path $env:VIGIL_HOM
 
 # Held with the mouse, the clock can be changed: dragged along, and made bigger with the wheel.
 Settings "scene=deep`ndim=never`n"
-Run 'changing' 22 @() { Start-Sleep 7; [Hands]::Hold($mid, $high, 900); Start-Sleep 1; Look-At 'changing'; [Hands]::Drag($mid, $high, [int]($W * 0.1), 0); $script:moved = Kept 'own:deep'; [Hands]::Wheel(360); $script:bigger = Kept 'own:deep'; Look-At 'changed' }
+Run 'changing' 22 @('--top') { Start-Sleep 7; $script:under = [Hands]::Under($mid, $high); "Under the finger: $script:under"; [Hands]::Hold($mid, $high, 900); Start-Sleep 1; Look-At 'changing'; [Hands]::Drag($mid, $high, [int]($W * 0.1), 0); $script:moved = Kept 'own:deep'; [Hands]::Wheel(360); $script:bigger = Kept 'own:deep'; Look-At 'changed' }
 "Moved: $moved. Bigger: $bigger"
+if ($under -ne 'StoicStrides.Vigil') { "NOTE: something else is in the way of the mouse here ($under), so the parts about hands say nothing" }
+else {
 if ($moved -notmatch '^glass,off,[1-9]\d+,') { $bad += "it can't be dragged: $moved" }
 if ($bigger -notmatch ',1[1-9]\d$') { $bad += "the wheel doesn't change its size: $bigger" }
 
 # The same with fingers, which is what this laptop's really for.
 Settings "scene=deep`ndim=never`n"
-Run 'touching' 24 @() { Start-Sleep 7; $script:touch = [Hands]::Finger($mid, $high, 1000); Start-Sleep 1; [void][Hands]::Pinch($mid, $high, 100, 160); $script:pinched = Kept 'own:deep'; Look-At 'touching' }
+Run 'touching' 24 @('--top') { Start-Sleep 7; $script:touch = [Hands]::Finger($mid, $high, 1000); Start-Sleep 1; [void][Hands]::Pinch($mid, $high, 100, 160); $script:pinched = Kept 'own:deep'; Look-At 'touching' }
 "Pinched: $pinched"
 if (-not $touch) { "NOTE: pretend fingers don't work here, so this part says nothing" } elseif ($pinched -notmatch ',1[1-9]\d$') { $bad += "two fingers don't change its size: $pinched" }
 
 # Flicking across the dark goes on to the next scene, even when the flick's over before it has begun.
 Settings "scene=deep`ndim=never`n"
-Run 'flicked' 18 @() { Start-Sleep 7; $script:touch = [Hands]::Flick([int]($W * 0.8), [int]($H * 0.85), -[int]($W * 0.5)); $script:next = Kept 'scene' }
+Run 'flicked' 18 @('--top') { Start-Sleep 7; $script:touch = [Hands]::Flick([int]($W * 0.8), [int]($H * 0.85), -[int]($W * 0.5)); $script:next = Kept 'scene' }
 "Flicked to: $next"
 if ($touch -and $next -eq 'deep') { $bad += "a flick did nothing" }
+}
 
 # Every clock and battery is only pictures to look at, but resting matters for each of the new scenes too.
 foreach ($s in 'great', 'koi', 'clouds') {

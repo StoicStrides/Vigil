@@ -104,6 +104,8 @@ pub struct Orders {
     /// Runs for this many seconds, then writes down how it went and stops.
     pub check: Option<(PathBuf, f64)>,
     pub demo: bool,
+    /// Stays in front of everything, for trying it on a computer that has something else in the way.
+    pub top: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -120,6 +122,7 @@ struct Shell {
     edit: Edit,
     /// Nobody was waiting, so there are examples to look at while it's being changed.
     lent: bool,
+    top: bool,
     gpu: Option<Gpu>,
     inbox: Option<Inbox>,
     found: Found,
@@ -270,6 +273,7 @@ pub fn run(orders: Orders) -> Result<()> {
             panel: Panel::default(),
             edit: Edit::default(),
             lent: false,
+            top: orders.top,
             gpu: None,
             inbox: None,
             found: Found { allowed: true, ..Found::default() },
@@ -570,7 +574,7 @@ impl Shell {
         unsafe {
             let _ = ShowWindow(self.window, SW_SHOW);
             // Up to the very top for a moment, and then an ordinary window again, so other apps can still go in front of it.
-            for top in [HWND_TOPMOST, HWND_NOTOPMOST] {
+            for top in [HWND_TOPMOST, HWND_NOTOPMOST].into_iter().take(if self.top { 1 } else { 2 }) {
                 let _ = SetWindowPos(self.window, Some(top), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
             let _ = SetForegroundWindow(self.window);
