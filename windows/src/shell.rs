@@ -268,7 +268,6 @@ fn today(st: &SYSTEMTIME) -> Today {
         english: ask(LOCALE_SISO639LANGNAME).starts_with("en"),
     }
 }
-}
 
 fn power() -> Power {
     let mut s = SYSTEM_POWER_STATUS::default();
