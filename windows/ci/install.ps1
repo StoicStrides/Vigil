@@ -2,8 +2,16 @@
 param([string]$Msi, [string]$Old, [string]$Setup)
 $ErrorActionPreference = 'Stop'; $bad = @()
 $exe = "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe"; $home_ = "$env:LOCALAPPDATA\Vigil"; $file = "$home_\settings.txt"; $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-function Installer($how, $what) { $p = Start-Process msiexec -ArgumentList "$how `"$what`" /qn /l*v install.log" -Wait -PassThru; if ($p.ExitCode) { Get-Content install.log -Tail 40; throw "$how failed: $($p.ExitCode)" } }
-function Check($ok, $what) { if ($ok) { "ok  $what" } else { "NOT $what"; $script:bad += $what; if (Test-Path $file) { Get-Content $file | ForEach-Object { "    $_" } } } }
+$began = Get-Date
+function Say($what) { "$([int]((Get-Date) - $began).TotalSeconds) s  $what" }
+# Nothing's waited for for ever. If something hangs, this says what, and what else was open at the time.
+function Until($p, $seconds, $what) {
+  $null = $p.Handle
+  if (-not $p.WaitForExit($seconds * 1000)) { $script:bad += "$what never finished"; Say "$what never finished"; Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, Responding, MainWindowTitle | Out-String; $p | Stop-Process -Force }
+}
+function Vigil($name, $seconds) { Say "running for $seconds s"; Until (Start-Process $exe -ArgumentList '--check', "$PWD\$name.txt", $seconds -PassThru) ($seconds + 40) "Vigil, for $name," }
+function Installer($how, $what) { Say "msiexec $how"; $p = Start-Process msiexec -ArgumentList "$how `"$what`" /qn /l*v install.log" -PassThru; Until $p 150 "msiexec $how"; if ($p.ExitCode) { Get-Content install.log -Tail 40; throw "$how failed: $($p.ExitCode)" } }
+function Check($ok, $what) { if ($ok) { "ok  $what, after $([int]((Get-Date) - $began).TotalSeconds) s" } else { "NOT $what"; $script:bad += $what; if (Test-Path $file) { Get-Content $file | ForEach-Object { "    $_" } } } }
 function Kept($what) { ([regex]::Match((Get-Content $file -Raw), "(?m)^$what=(.*?)\s*$")).Groups[1].Value }
 function Backups { @(Get-ChildItem "$home_\backups\*.vigil" -ErrorAction SilentlyContinue) }
 
@@ -38,15 +46,15 @@ New-Item $home_ -ItemType Directory -Force | Out-Null
 if ($Old -and (Test-Path $Old)) {
   Installer '/i' $Old; $was = (Get-Item $exe).VersionInfo.ProductVersion
   [IO.File]::WriteAllText($file, "scene=koi`nown:koi=serif,tide,57,-99,400,120`ncolours:koi=ff0000,00ff00`nnightLevel=33`nscreen=65`nidle=5`nlook=Dusk`t22`tscene=gale;own:gale=dots,off,0,0,200,100`nwho=a|Alex`tAlex`tshown`t`t1`t0`t0`twhale`t`t`t`t`t`n")
-  Start-Process $exe -ArgumentList '--check', "$PWD\old.txt", 6 -Wait
+  Vigil 'old' 6
   Installer '/i' $Msi; $now = (Get-Item $exe).VersionInfo.ProductVersion; "Upgraded from $was to $now"
   Check ($was -ne $now) 'the new version took the place of the old one'
   $i = New-Object -ComObject WindowsInstaller.Installer; $all = @($i.GetType().InvokeMember('RelatedProducts', 'GetProperty', $null, $i, @('{7A3E0C52-9D0B-4C5E-8E0F-1B6A54D2C9F4}'))); "Windows has: $($all -join ', ')"
   Check ($all.Count -eq 1) 'there is only one Vigil installed'
-  Start-Process $exe -ArgumentList '--check', "$PWD\new.txt", 6 -Wait; Get-Content new.txt
+  Vigil 'new' 6; Get-Content new.txt
   Check ((Kept 'scene') -eq 'koi' -and (Kept 'own:koi') -eq 'serif,tide,57,-99,400,120' -and (Kept 'colours:koi') -eq 'ff0000,00ff00' -and (Kept 'nightLevel') -eq '33' -and (Kept 'screen') -eq '65' -and (Kept 'look') -match '^Dusk\t22\t' -and (Get-Content $file -Raw) -match '(?m)^who=a\|Alex\tAlex\t.*\twhale') 'every setting was kept'
 } else { "NOTE: the last version isn't here to upgrade from"; Installer '/i' $Msi; [IO.File]::WriteAllText($file, "scene=koi`nnightLevel=33`nscreen=65`nidle=5`n") }
-Check ((Get-ItemProperty $run -ErrorAction SilentlyContinue).Vigil) 'it starts with Windows when it waits to be needed' ; Start-Process $exe -ArgumentList '--check', "$PWD\x.txt", 4 -Wait
+Check ((Get-ItemProperty $run -ErrorAction SilentlyContinue).Vigil) 'it starts with Windows when it waits to be needed' ; Vigil 'x' 4
 Check (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Vigil.lnk") "it's in the Start menu"
 (Get-Item $exe).VersionInfo | Format-List ProductName, ProductVersion, FileDescription
 
@@ -91,7 +99,7 @@ $other = "$PWD\Another place"; New-Item $other -ItemType Directory -Force | Out-
 [Keys]::Press($S, $TAB, $TAB, $TAB, $TAB, $TAB, $TAB, $TAB, $TAB, $TAB, $ENTER)
 Check ([Keys]::Choose('Where should backups go as well?', $true, $other)) 'a folder can be chosen'; Start-Sleep 3
 Check ((Kept 'folder') -eq $other -and (Test-Path "$other\Vigil backup $(Get-Date -Format yyyy-MM-dd).vigil")) 'and a backup goes there straight away'
-$check.WaitForExit(90000) | Out-Null; Get-Content pages.txt | Where-Object { $_ -match 'set-up page|scene' }
+Until $check 90 'Vigil, for its pages,'; Get-Content pages.txt | Where-Object { $_ -match 'set-up page|scene' }
 "Backups: $((Backups).Name -join ', ')"
 
 Installer '/x' $Msi

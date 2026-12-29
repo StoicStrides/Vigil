@@ -121,4 +121,5 @@ jobs:
         continue-on-error: true
         with: { name: "Vigil-Windows-${{ matrix.name }}", path: old, run-id: "${{ env.LAST }}", github-token: "${{ github.token }}" }
       - shell: powershell
+        timeout-minutes: 10
         run: windows/ci/install.ps1 -Msi "$PWD\Vigil-Setup-${{ matrix.name }}.msi" -Old "$PWD\old\Vigil-Setup-${{ matrix.name }}.msi" -Setup windows/src/from_phone.vigil
