@@ -13,41 +13,34 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: [script, script-without-vigil, only-vigil]
-        n: [1, 2, 3, 4, 5, 6]
+        # Straight after each other; with time in between; without a window (only its drawing); and starting it over and over with nothing being installed.
+        kind: [tight, spaced, windowless, again-and-again]
+        n: [1, 2, 3, 4, 5]
     name: "${{ matrix.kind }} ${{ matrix.n }}"
     runs-on: windows-11-arm
-    timeout-minutes: 9
+    timeout-minutes: 8
     defaults: { run: { shell: powershell } }
+    env: { KIND: "${{ matrix.kind }}" }
     steps:
-      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with: { name: Vigil-Windows-ARM64, path: old, run-id: 52416772801, github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@v4
-        with: { name: Vigil-Windows-ARM64, run-id: 52444654255, github-token: "${{ github.token }}" }
-      - name: a. The upgrade part of the script
-        if: matrix.kind == 'script'
-        run: windows/ci/install.ps1 -Part upgrade -Msi "$PWD\Vigil-Setup-ARM64.msi" -Old "$PWD\old\Vigil-Setup-ARM64.msi" -Setup windows/src/from_phone.vigil *>&1 | Tee-Object -FilePath said.txt
-      - name: b. The same with a pause instead of Vigil
-        if: matrix.kind == 'script-without-vigil'
+        with: { name: Vigil-Windows-ARM64, path: new, run-id: 52444654255, github-token: "${{ github.token }}" }
+      - name: a. First round
         run: |
-          $s = (Get-Content windows/ci/install.ps1 -Raw) -replace '(?m)^function Vigil\(.*$', 'function Vigil($name, $seconds) { Say "waiting for $seconds s"; Start-Sleep $seconds; Set-Content "$PWD\$name.txt" "x" }'
-          if ($s -notmatch 'waiting for') { throw 'It still runs Vigil' }
-          Set-Content windows/ci/without.ps1 $s; try { windows/ci/without.ps1 -Part upgrade -Msi "$PWD\Vigil-Setup-ARM64.msi" -Old "$PWD\old\Vigil-Setup-ARM64.msi" -Setup windows/src/from_phone.vigil } catch { "$_" }; exit 0
-      - name: c. Install the last version
-        if: matrix.kind == 'only-vigil'
-        run: $p = Start-Process msiexec -ArgumentList '/i', "$PWD\old\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "ended with $($p.ExitCode)"
-      - name: d. Run it with the script's settings
-        if: matrix.kind == 'only-vigil'
+          $exe = "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe"; $gap = if ($env:KIND -eq 'spaced') { 6 } else { 0 }
+          function Msi($how, $what) { $p = Start-Process msiexec -ArgumentList $how, "$PWD\$what\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "$(Get-Date -Format HH:mm:ss) $how $what ended with $($p.ExitCode)"; Start-Sleep $gap }
+          function Vigil { if ($env:KIND -eq 'windowless') { New-Item shots -ItemType Directory -Force | Out-Null; Start-Process $exe -ArgumentList '--shots', "$PWD\shots", 1024, 768, '--only', 'deep-clock' -Wait } else { Start-Process $exe -ArgumentList '--check', "$PWD\1.txt", 6 -Wait }; "$(Get-Date -Format HH:mm:ss) Vigil ran"; Start-Sleep $gap }
+          Msi '/i' 'old'
+          if ($env:KIND -eq 'again-and-again') { 1..6 | ForEach-Object { Vigil } } else { Vigil; Msi '/i' 'new'; Vigil; Msi '/x' 'new'; Msi '/i' 'old'; Vigil; Msi '/i' 'new'; Vigil }
+          Msi '/x' $(if ($env:KIND -eq 'again-and-again') { 'old' } else { 'new' })
+      - name: b. Second round
         run: |
-          New-Item "$env:LOCALAPPDATA\Vigil" -ItemType Directory -Force | Out-Null
-          [IO.File]::WriteAllText("$env:LOCALAPPDATA\Vigil\settings.txt", "scene=koi`nown:koi=serif,tide,57,-99,400,120`ncolours:koi=ff0000,00ff00`nnightLevel=33`nscreen=65`nidle=5`n")
-          Start-Process "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe" -ArgumentList '--check', "$PWD\1.txt", 6 -Wait; Get-Content 1.txt
-      - name: e. Install the new one over it
-        if: matrix.kind == 'only-vigil'
-        run: $p = Start-Process msiexec -ArgumentList '/i', "$PWD\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "ended with $($p.ExitCode)"
-      - name: f. Run that with them
-        if: matrix.kind == 'only-vigil'
-        run: Start-Process "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe" -ArgumentList '--check', "$PWD\2.txt", 6 -Wait; Get-Content 2.txt
-      - name: g. A minute later
-        run: Start-Sleep 60; "still here"
+          $exe = "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe"; $gap = if ($env:KIND -eq 'spaced') { 6 } else { 0 }
+          function Msi($how, $what) { $p = Start-Process msiexec -ArgumentList $how, "$PWD\$what\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "$(Get-Date -Format HH:mm:ss) $how $what ended with $($p.ExitCode)"; Start-Sleep $gap }
+          function Vigil { if ($env:KIND -eq 'windowless') { New-Item shots -ItemType Directory -Force | Out-Null; Start-Process $exe -ArgumentList '--shots', "$PWD\shots", 1024, 768, '--only', 'deep-clock' -Wait } else { Start-Process $exe -ArgumentList '--check', "$PWD\1.txt", 6 -Wait }; "$(Get-Date -Format HH:mm:ss) Vigil ran"; Start-Sleep $gap }
+          Msi '/i' 'old'
+          if ($env:KIND -eq 'again-and-again') { 1..6 | ForEach-Object { Vigil } } else { Vigil; Msi '/i' 'new'; Vigil; Msi '/x' 'new'; Msi '/i' 'old'; Vigil; Msi '/i' 'new'; Vigil }
+          Msi '/x' $(if ($env:KIND -eq 'again-and-again') { 'old' } else { 'new' })
+      - name: c. A little later
+        run: Start-Sleep 30; "still here"
