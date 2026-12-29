@@ -92,7 +92,8 @@ enum Event {
 
 #[derive(Default)]
 struct Post {
-    events: VecDeque<Event>,
+    /// With when each happened, by Windows' own clock.
+    events: VecDeque<(Event, u32)>,
     /// The one finger, pen or mouse button that's being followed.
     finger: Option<u32>,
     at: (f32, f32),
@@ -105,7 +106,19 @@ thread_local! {
     static POST: RefCell<Post> = RefCell::default();
 }
 fn push(e: Event) {
-    POST.with_borrow_mut(|p| p.events.push_back(e));
+    // Only what fingers do is ever waiting for long enough to matter, and that always comes in a message.
+    let when = if matches!(e, Event::Press(..) | Event::Move(..) | Event::Lift(..) | Event::Pinch(_)) { unsafe { GetMessageTime() as u32 } } else { unsafe { GetTickCount() } };
+    POST.with_borrow_mut(|p| p.events.push_back((e, when)));
+}
+/// How long ago that was, in seconds. If this has been busy, a touch may have waited a while to be dealt with, and it still
+/// matters how long a finger was really down.
+fn ago(when: u32) -> f64 {
+    let ms = unsafe { GetTickCount() }.wrapping_sub(when);
+    if ms < 5000 {
+        ms as f64 / 1000.
+    } else {
+        0.
+    }
 }
 
 /// What it was asked to do when it was started.
@@ -1184,8 +1197,7 @@ impl Shell {
     }
 
     /// A finger has got to here.
-    fn moved_to(&mut self, x: f32, y: f32) {
-        let now = self.now();
+    fn moved_to(&mut self, x: f32, y: f32, now: f64) {
         let (slop, look) = (self.slop(), self.view.look.clone());
         let d = match self.on {
             On::Panel => {
@@ -1204,8 +1216,8 @@ impl Shell {
         }
     }
 
-    fn event(&mut self, e: Event) {
-        let now = self.now();
+    fn event(&mut self, e: Event, ago: f64) {
+        let now = self.now() - ago;
         let busy = matches!(e, Event::Press(..) | Event::Move(..) | Event::Lift(..) | Event::Pinch(_) | Event::Wheel(..) | Event::Key(..));
         self.stale |= busy;
         match e {
@@ -1224,7 +1236,7 @@ impl Shell {
                 }
                 self.edit.hands.touched = now;
             }
-            Event::Move(x, y) => self.moved_to(x, y),
+            Event::Move(x, y) => self.moved_to(x, y, now),
             Event::Pinch(apart) => {
                 if self.on == On::Clock {
                     if let Some(l) = self.view.pinched(apart, now) {
@@ -1234,7 +1246,7 @@ impl Shell {
             }
             Event::Lift(x, y) => {
                 // Something quick can be over before there's been any word of it moving.
-                self.moved_to(x, y);
+                self.moved_to(x, y, now);
                 let look = self.view.look.clone();
                 let d = match self.on {
                     On::Panel => {
@@ -1592,8 +1604,8 @@ impl Shell {
                     DispatchMessageW(&m);
                 }
             }
-            while let Some(e) = POST.with_borrow_mut(|p| p.events.pop_front()) {
-                self.event(e);
+            while let Some((e, when)) = POST.with_borrow_mut(|p| p.events.pop_front()) {
+                self.event(e, ago(when));
             }
             if self.quit {
                 break;

@@ -1556,7 +1556,12 @@ impl View {
 
     pub fn lift(&mut self, x: f32, y: f32, slop: f32, now: f64) {
         self.touched = now;
-        self.pressed = None;
+        // Held for long enough, but there was no time to draw while it was.
+        let held = self.pressed.take().is_some_and(|p| now - p > HOLD) && (x - self.down.0).hypot(y - self.down.1) <= slop;
+        if held && self.moved == 0 && self.reading.is_none() && !self.editing {
+            self.moved = 3;
+            self.asks.push(Ask::Edit);
+        }
         self.pinch = None;
         if self.editing || self.moved == 3 {
             self.from = None;
@@ -2552,6 +2557,29 @@ mod tests {
         t.v.lift(x + 420., y, 20., t.now + 0.04);
         assert_eq!(1, t.v.asks.len(), "{:?}", t.v.asks);
         assert!(!t.v.is_reading());
+    }
+
+    #[test]
+    fn a_long_press_is_never_a_tap_however_slow_it_is() {
+        for people in [0, 2] {
+            let mut t = Test::new(World::Deep, people);
+            t.run(4.);
+            t.v.press(1440., 900., t.now);
+            t.v.lift(1441., 900., 20., t.now + 0.9);
+            assert_eq!(vec![Ask::Edit], t.v.asks);
+            t.run(1.);
+            assert!(t.v.buttons.is_empty() && !t.v.is_reading());
+        }
+        // It's still a tap if it's short, and still a swipe if it goes somewhere.
+        let mut t = Test::new(World::Deep, 0);
+        t.run(4.);
+        t.v.press(1440., 900., t.now);
+        t.v.lift(1441., 900., 20., t.now + 0.3);
+        t.run(1.);
+        assert!(t.v.asks.is_empty() && !t.v.buttons.is_empty());
+        t.v.press(2400., 1400., t.now);
+        t.v.lift(1200., 1400., 20., t.now + 0.7);
+        assert_eq!(vec![Ask::Swipe(1)], t.v.asks);
     }
 
     #[test]
