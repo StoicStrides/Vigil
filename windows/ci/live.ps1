@@ -21,6 +21,8 @@ function Run($name, $seconds, $more, $during) {
   if (-not $p.WaitForExit(($seconds + 40) * 1000)) { $p | Stop-Process; $script:bad += "$name never finished" }
   if (Test-Path $f) { "--- $name"; Get-Content $f } else { $script:bad += "$name wrote nothing, and ended with $($p.ExitCode)" }
 }
+# Waits a little, so that something this long doesn't end just as the minute's changing.
+function Ends-Quietly($seconds) { while (((Get-Date).Second + $seconds) % 60 -notin 25..45) { Start-Sleep 1 } }
 function Toast($who, $what) {
   $x = New-Object Windows.Data.Xml.Dom.XmlDocument
   $x.LoadXml("<toast><visual><binding template=`"ToastGeneric`"><text>$who</text><text>$what</text></binding></visual></toast>")
@@ -44,7 +46,7 @@ function In-Front { $s = New-Object System.Text.StringBuilder 200; [void][Vigil.
 
 # With only the clock on, for a little over two minutes.
 Settings "scene=ocean`ndim=never`nawake=always`n"
-Run 'resting' 150 @() { Start-Sleep 20; "In front: $(In-Front)"; Look-At 'resting' }
+Ends-Quietly 150; Run 'resting' 150 @() { Start-Sleep 20; "In front: $(In-Front)"; Look-At 'resting' }
 $t = Get-Content (Join-Path $Out 'resting.txt') -Raw
 if ($t -notmatch 'and now 0 times a second') { $bad += "it never rests" }
 if ($t -notmatch 'in front true, keeping the screen on true') { $bad += "it thinks that it's behind something" }
@@ -142,7 +144,7 @@ if ($touch -and $next -eq 'deep') { $bad += "a flick did nothing" }
 
 # Every clock and battery is only pictures to look at, but resting matters for each of the new scenes too.
 foreach ($s in 'great', 'koi', 'clouds') {
-  Settings "scene=$s`ndim=never`nawake=always`n"; Run "rests-$s" 70 @()
+  Settings "scene=$s`ndim=never`nawake=always`n"; Ends-Quietly 70; Run "rests-$s" 70 @()
   if ((Get-Content (Join-Path $Out "rests-$s.txt") -Raw) -notmatch 'and now 0 times a second') { $bad += "$s never rests" }
 }
 
