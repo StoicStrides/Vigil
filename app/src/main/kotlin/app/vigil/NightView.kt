@@ -264,15 +264,17 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         // It wanders, too slowly to see, which protects the screen.
         // Each step is small enough to miss, and it's taken while the minute changes.
         bottom = ease(bottom, lifted, dt, 7f).let { if (abs(it - lifted) < .3f) lifted else it }
-        val home = world.clock; val style = look.style; val z0 = home.second * look.clockSize * style.fit
-        val (sx, sy) = Roam.scene(look.drift, hole); val low = if (world == World.GALE) 296f else if (world == World.CLOUDS) 350f else TALL; val room = min(low, bottom)
+        val home = world.clock; val style = look.style; val (sx, sy) = Roam.scene(look.drift, hole); val low = if (world == World.GALE) 244f else if (world == World.CLOUDS) 350f else TALL; val room = min(low, bottom)
         val under = (if (look.power != Power.OFF && look.power in UNDER) max(24f, home.second * look.clockSize * .20f) else 0f) + (if (alarm.isNotEmpty()) 24f else 0f) + if (look.date && look.dateAt == "under" && look.dateY < 40) 6 + dates.tall(dateZ()) else 0f
+        // Small enough to be seen whole above the controls, for as long as they're there.
+        val tall = (if (style == Style.STACKED) .72f else .40f) + style.foot; val fits = if (bottom < TALL) ((bottom - 14 - under) / (home.second * look.clockSize * style.fit * tall)).coerceIn(.3f, 1f) else 1f
+        val across = home.second * look.clockSize * fits; val z0 = across * style.fit
         val reach = Roam.time(look.drift, minute, wide / 2 + look.atX, lerp(home.first, 196f, if (look.drift == "all") 0f else high) + look.atY, face.half(style, look.power == Power.ORBIT) * z0, z0 * if (style == Style.STACKED) .72f else .40f, z0 * style.foot + under, wide, room, hole)
         if (went != minute) { val still = went < 0 || cameX.isNaN(); went = minute; cameX = goX; cameY = goY; wasDx = dx; wasDy = dy; goDx = Roam.x(minute) * sx; goDy = Roam.y(minute) * sy; if (still) { wasDx = goDx; wasDy = goDy; cameX = Float.NaN } }
         goX = reach.first; goY = reach.second; val step = soft(change); dx = lerp(wasDx, goDx, step); dy = lerp(wasDy, goDy, step)
         // While it's being changed, it follows your finger instead.
         val restX = if (cameX.isNaN() || editing) goX else lerp(cameX, goX, step); val restY = if (cameX.isNaN() || editing) goY else lerp(cameY, goY, step)
-        val cx = lerp(restX, wide - 78, soft(open)); val cy = lerp(restY, 52f, soft(open)); val size = lerp(home.second * look.clockSize, 52f, soft(open)); clockAt[0] = cx; clockAt[1] = cy; clockAt[2] = size
+        val cx = lerp(restX, wide - 78, soft(open)); val cy = lerp(restY, 52f, soft(open)); val size = lerp(across, 52f, soft(open)); clockAt[0] = cx; clockAt[1] = cy; clockAt[2] = size
 
         if (company && look.moving && world.habitat == Habitat.STORM && reading == null && now > nextFlash) { val up = ones.filter { it.sent == 0 && !it.leaving }; turnOf = (turnOf + 1).mod(up.size); strike(up[turnOf]) }
         swimmers.clear(); for (o in ones) if (!o.leaving && o.sent == 0) { swimmers += o.swim; if (o.swim.wild) { o.swim.homeX = restX; o.swim.homeY = restY; o.swim.homeW = 2.35f * home.second * look.clockSize } }
