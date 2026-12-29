@@ -1,7 +1,7 @@
 """What's in the clouds: each shape is a list of tapering limbs (x, y, z, r, x, y, z, r, squash, blend), facing right."""
 import numpy as np, subprocess, cv2, time, sys, os
 FINE = int(os.environ.get('FINE', 1)) # more slices to each limb, for larger pictures
-def tube(pts, sq=1., bl=8.): return [(*pts[i][:4], *pts[i + 1][:4], min(sq, max(.3, min(pts[i][3], pts[i + 1][3]) / 4)), bl if i == 0 else min(bl, .45 * min(pts[i][3], pts[i + 1][3]) + .05)) for i in range(len(pts) - 1)] # thin ones aren't blended along their length, or every joint shows
+def tube(pts, sq=1., bl=8.): return [(*pts[i][:4], *pts[i + 1][:4], min(sq, max(.3, min(pts[i][3], pts[i + 1][3]) / 4)), bl if i == 0 else .05 if FINE > 1 and len(pts) > 30 else min(bl, .45 * min(pts[i][3], pts[i + 1][3]) + .05)) for i in range(len(pts) - 1)] # thin ones aren't blended along their length, or every joint shows
 def fin(a, m, b, chord, z=(175, 175), n=70, knob=0., back=.55):
     """A flat, tapering, curved limb: a flipper, a fluke or an ear. [chord] is how broad it is along its length."""
     a, m, b = (np.array(p, float) for p in (a, m, b)); q = []
@@ -16,7 +16,7 @@ def body(at, top, low, z=175, n=120, deep=44):
         d = at(min(1, s + .01)) - at(max(0, s - .01)); d /= np.hypot(*d); nx, ny = -d[1], d[0]; t, l = top(s), low(s); r = min(deep, (t + l) / 2); c = at(s); q.append((c[0] - nx * (t - r), c[1] - ny * (t - r), z, r, c[0] + nx * (l - r), c[1] + ny * (l - r), z, r, 1.1, 1.5))
     return q
 WT = soft(([0, .08, .22, .34, .40, .45, .60, .76, .88, .95, 1], [5, 8, 18, 28, 38, 36, 43, 40, 29, 19, 6])); WB = soft(([0, .08, .22, .40, .60, .74, .86, .95, 1], [5, 9, 24, 46, 60, 66, 58, 36, 9]))
-def line(n, fn): return [fn(i / (n - 1)) for i in range(n)]
+def line(n, fn): n = (n - 1) * FINE + 1; return [fn(i / (n - 1)) for i in range(n)]
 sin, cos, pi = np.sin, np.cos, np.pi
 def whale():
     x0, l = 190, 640; at = lambda s: np.array([x0 + l * s, 208 - 46 * sin(pi * (s * .92 + .04)) + 26 * (1 - s) ** 3]); q = body(at, WT, WB); z = 175; tx, ty = at(0)
@@ -50,7 +50,7 @@ def strider(sea=False):
     return q
 def crown():
     q = []; cx, cy, z = 560, 128, 175; w, h = 150, 84
-    for k in range(64): t = k * 2 * pi / 64; q += tube([(cx + w * sin(u) ** .9 * cos(t) * (1 - .10 * max(0, u - 1.35)), cy - h * cos(u), z + 100 * sin(u) * sin(t), 11 - 3.4 * u) for u in np.linspace(.02, 1.75, 11)], 1, 6)
+    for k in range(64): t = k * 2 * pi / 64; q += tube([(cx + w * sin(u) ** .9 * cos(t) * (1 - .10 * max(0, u - 1.35)), cy - h * cos(u), z + 100 * sin(u) * sin(t), 11 - 3.4 * u) for u in np.linspace(.02, 1.75, 10 * FINE + 1)], 1, 6 if FINE == 1 else .05)
     for k in range(40): t = k * 2 * pi / 40; R = np.random.default_rng(k); l = R.uniform(140, 290); ph = R.uniform(0, 6); q += tube(line(18, lambda s: (cx + (143 - 50 * s) * cos(t) + 16 * sin(s * 5 + ph) * s - 70 * s * s, cy + 12 + l * s, z + 90 * sin(t), 2.7 * (1 - s) + .8)), 1, 2.5)
     for k in range(5): q += tube(line(24, lambda s: (cx - 40 + 20 * k + 16 * sin(s * 8 + k * 2) - 60 * s * s, cy - 10 + 268 * s, z + 14 * (k - 2), (12 + 3 * sin(s * 40 + k)) * (1 - s) ** 1.2 + 1.4)), 1, 6)
     return q

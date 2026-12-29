@@ -1,7 +1,7 @@
 """The storms for a 16:10 screen: 1400 x 500 of the phone's units, from 50 above its top to 50 below its bottom. laptop.py k D [sky|sea] [names]"""
 import numpy as np, cv2, sys, subprocess, time, os, storm, sea
 from moths import fbm
-TOP, W, H = -50, 1400, 500; A = os.environ.get('OUT', '/home/claude/laptop-art/storm/'); N = dict(whale='leviathan', ray='wraith', serpent='wyrm', crown='crown', strider='strider', antler='antler')
+TOP, W, H = -50, 1400, 500; A = os.environ.get('OUT', os.path.join(os.path.dirname(os.path.abspath(__file__)), '../assets/storm/')); N = dict(whale='leviathan', ray='wraith', serpent='wyrm', crown='crown', strider='strider', antler='antler')
 def go(caps, lights, seed, s, k, D):
     w, h = round(W * k), round(H * k); np.array(lights, np.float32).tofile('l.l'); np.array(caps, np.float32).reshape(-1, 10).tofile('l.c'); t = time.time(); subprocess.run(list(map(str, ['./bigstorm', w, h, D, 1 / k, 380 / D, seed, s, 'l.l', len(lights), 'l.c', len(caps), 'l.bin', TOP])), check=True); print(len(caps), 'rendered in', round(time.time() - t), 's', flush=True); return np.fromfile('l.bin', np.float32).reshape(h, w, -1)
 def water(sky, k, seed):

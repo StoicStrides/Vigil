@@ -2738,9 +2738,7 @@ mod tests {
                     crate::pics::name(*p),
                     if crate::pics::ours(*p) { "laptop" } else { "phone" }
                 );
-                // TODO the laptop's storms are still being painted, and until then the phone's are used.
-                let coming = crate::pics::name(*p).starts_with("storm/") && !crate::pics::ours(*p);
-                if least < 0.995 && !upright && !coming {
+                if least < 0.995 && !upright {
                     short.push(format!("{} is only {least:.2}", crate::pics::name(*p)));
                 }
             }

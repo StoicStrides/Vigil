@@ -2,7 +2,7 @@
 
 The same clock as the phone's, for a laptop standing beside your monitor: the same eleven scenes and thirteen clocks, on a 16:10 touchscreen.
 
-It's one program of about 42 MB with nothing else to install, built for ARM64 (Snapdragon) and for x64 (Intel and AMD). It needs Windows 11.
+It's one program of about 50 MB with nothing else to install, built for ARM64 (Snapdragon) and for x64 (Intel and AMD). It needs Windows 11.
 
 ## Using it
 
@@ -57,8 +57,7 @@ Every picture has at least one dot of its own for each of the screen's, at the l
     cd windows/art
     python3 audit.py        # how large everything is ever drawn, measured by the app itself; the tests do this too
     python3 sharper.py ...  # numbers, planets, spacecraft, the black hole, lily pads, animals' bodies
-    python3 great.py        # the great moth
-    python3 laptop.py       # the storms, with big.c
+    sh storms.sh            # the storms and the great moth
     python3 tall_wood.py    # the trees
     python3 gaps.py         # where the gaps between them are, for src/swim.rs
 
