@@ -107,7 +107,14 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
     fun passBy() { visitor = 0f; dress(); wake() }
 
     /** While it's being changed, a finger moves the time and two change its size. */
-    var editing = false; set(v) { field = v; if (v) open(null); wake() }
+    var editing = false; set(v) { field = v; if (!v) lifted = TALL; if (v) open(null); wake() }
+    /** Keeps the time and the date above the controls while they're being chosen, until a finger moves one of them. */
+    var lifted = TALL; set(v) { field = v; wake() }
+    /** The same, in the screen's own dots. */
+    fun lift(to: Int) { lifted = if (editing && to > 0) (to / K).coerceIn(130f, TALL) else TALL }
+    /** Told when a finger starts moving something, and when it lets go. */
+    var onMove: ((Boolean) -> Unit)? = null
+    private var bottom = TALL; private fun moving(on: Boolean) { if (on) lifted = TALL; onMove?.invoke(on) }
     var onHold: (() -> Unit)? = null
     var onSwipe: ((Int) -> Unit)? = null
     private val ones = mutableListOf<One>(); private val swimmers = mutableListOf<Swimmer>()
@@ -125,7 +132,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
     private var amp = 1f; private var phase = look.colours.size - .6f; private var high = 1f; private var place = 0f
     /** Lighting up, and the light that runs across the numbers when something happens. */
     private var lit = 0f; private var sweep = 2f; private var sweepWay = 1
-    private var minute = -1L; private var text = ""; private var before = ""; private var change = 1f; private var today = ""; private var alarm = ""; private var hour = 0; private var shownH = 0; private var shownM = 0; private var beforeH = 0; private var beforeM = 0
+    private var minute = -1L; private var text = ""; private var before = ""; private var change = 1f; private var alarm = ""; private var hour = 0; private var shownH = 0; private var shownM = 0; private var beforeH = 0; private var beforeM = 0
     private var pace = -1
 
     private val small = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = resources.getFont(R.font.saira_400); letterSpacing = .01f }
@@ -135,11 +142,15 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
     private val cover = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = PorterDuffColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN) }; private var solid = false
     /** How far the time has wandered, and which way round the black hole is. */
     private var dx = 0f; private var dy = 0f; private var side = false
-    private var glassHue = 0; private var glassGain = -1f; private val scenery = Tint()
+    private var glassHue = 0; private var glassGain = -1f
+    /** The small movements (water, the light on the charging line, the gas round the black hole) have a clock of their own, which slows to a stop before the screen rests and starts again as gently. */
+    private var flow = 0f; private var alive = 1f; private val fade = Soft(); private val rowsA = FloatArray(9); private val rowsB = FloatArray(9)
+    private val dates = Dates(resources.getFont(R.font.saira_200), resources.getFont(R.font.saira_400), resources.getFont(R.font.saira_500), resources.getFont(R.font.cormorant_300)); private var wasDx = 0f; private var wasDy = 0f; private var cameX = Float.NaN; private var cameY = 0f; private var goX = 0f; private var goY = 0f; private var goDx = 0f; private var goDy = 0f; private var went = -1L
     private val again = Runnable { invalidate() }
     private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "who") for (o in ones) store.person(o.mail.key, look.world.habitat)?.let { p -> o.ink = p.ink.takeIf { it != 0 } ?: o.kind.ink; o.close = when (p.near) { 1 -> 1.22f; -1 -> .80f; else -> 1f }; o.buzz = p.buzz; o.pace = paced(p.pace); o.swim.from = p.from }
-        else if (key != "session" && key != "looks" && key != "wearing") { val was = look; look = Look(store); for (o in ones) o.swim.bent = lens; if (look.world != was.world) { ones.clear(); reading = null; started = false; lit = 0f; rings.clear(); sparks.clear(); high = 1f; phase = look.colours.size - .6f; sync() }; if (was.busy != look.busy) sync(); if (demo) { shimmer(1); noticed = SystemClock.uptimeMillis() } }
+        else if (key?.startsWith("dateStyle") == true) { look = Look(store); dates.set(Date(), look.dated, resources.configuration.locales[0]) }
+        else if (key != "session" && key != "looks" && key != "wearing") { val was = look; look = Look(store); dates.set(Date(), look.dated, resources.configuration.locales[0]); for (o in ones) o.swim.bent = lens; if (look.world != was.world) { ones.clear(); reading = null; started = false; lit = 0f; rings.clear(); sparks.clear(); high = 1f; phase = look.colours.size - .6f; sync() }; if (was.busy != look.busy) sync(); if (demo) { shimmer(1); noticed = SystemClock.uptimeMillis() } }
         wake()
     }
     private val arrived: () -> Unit = { sync() }
@@ -228,6 +239,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         val want = when (look.pulse) { "always" -> 1f; "off" -> 0f; else -> if (clock - noticed < 20_000) 1f else 0f }
         amp = ease(amp, want, dt, .9f); phase += dt / look.breath * amp
         night = ease(night, if (dark && look.night) 1f else 0f, dt, 1.2f); lit = min(1f, lit + dt / 1.9f); if (sweep < 1.4f) sweep += dt * 1.15f
+        fade.next(); val gentle = gentle(); alive = ease(alive, if (gentle) 1f else 0f, dt, 1.1f); if (!gentle && alive < .004f) alive = 0f else if (gentle && alive > .996f) alive = 1f; flow = (flow + dt * alive).mod(WHOLE); place = (place + dt * alive).mod(Places.ROUND)
         var open = 0f; for (o in ones) open = max(open, o.read); val world = look.world; val hole = world == World.HOLE
 
         // The battery, and how brightly the scene burns if that's what shows it.
@@ -250,8 +262,16 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         // The great moth and the black hole sink back into the dark while nobody's written, which is most of the time.
         val stirs = if (ones.any { it.sent == 0 && !it.leaving }) 1f else 0f; stir = if (abs(stir - stirs) < .01f) stirs else ease(stir, stirs, dt, .7f)
         // It wanders, too slowly to see, which protects the screen.
-        dx = Roam.x(minute) * if (hole) 40 else 48; dy = Roam.y(minute) * if (hole) 18 else 22
-        val home = world.clock; val restX = (wide / 2 + dx + look.atX).coerceIn(90f, wide - 90); val restY = (lerp(home.first, 196f, high) + dy + look.atY).coerceIn(48f, TALL - 50)
+        // Each step is small enough to miss, and it's taken while the minute changes.
+        bottom = ease(bottom, lifted, dt, 7f).let { if (abs(it - lifted) < .3f) lifted else it }
+        val home = world.clock; val style = look.style; val z0 = home.second * look.clockSize * style.fit
+        val (sx, sy) = Roam.scene(look.drift, hole); val low = if (world == World.GALE) 296f else if (world == World.CLOUDS) 350f else TALL; val room = min(low, bottom)
+        val under = (if (look.power != Power.OFF && look.power in UNDER) max(24f, home.second * look.clockSize * .20f) else 0f) + (if (alarm.isNotEmpty()) 24f else 0f) + if (look.date && look.dateAt == "under" && look.dateY < 40) 6 + dates.tall(dateZ()) else 0f
+        val reach = Roam.time(look.drift, minute, wide / 2 + look.atX, lerp(home.first, 196f, if (look.drift == "all") 0f else high) + look.atY, face.half(style, look.power == Power.ORBIT) * z0, z0 * if (style == Style.STACKED) .72f else .40f, z0 * style.foot + under, wide, room, hole)
+        if (went != minute) { val still = went < 0 || cameX.isNaN(); went = minute; cameX = goX; cameY = goY; wasDx = dx; wasDy = dy; goDx = Roam.x(minute) * sx; goDy = Roam.y(minute) * sy; if (still) { wasDx = goDx; wasDy = goDy; cameX = Float.NaN } }
+        goX = reach.first; goY = reach.second; val step = soft(change); dx = lerp(wasDx, goDx, step); dy = lerp(wasDy, goDy, step)
+        // While it's being changed, it follows your finger instead.
+        val restX = if (cameX.isNaN() || editing) goX else lerp(cameX, goX, step); val restY = if (cameX.isNaN() || editing) goY else lerp(cameY, goY, step)
         val cx = lerp(restX, wide - 78, soft(open)); val cy = lerp(restY, 52f, soft(open)); val size = lerp(home.second * look.clockSize, 52f, soft(open)); clockAt[0] = cx; clockAt[1] = cy; clockAt[2] = size
 
         if (company && look.moving && world.habitat == Habitat.STORM && reading == null && now > nextFlash) { val up = ones.filter { it.sent == 0 && !it.leaving }; turnOf = (turnOf + 1).mod(up.size); strike(up[turnOf]) }
@@ -267,8 +287,8 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         // Behind the black hole, so that its gravity gets hold of their light on the way.
         if (bending) { bend.shader.setFloatUniform("hole", wide / 2 + dx, 192 + dy); bend.shader.setFloatUniform("much", Fx.PULL * (1 - soft(open))); if (open < .98f) bend.draw(c, K, wide) { q -> everyone(q); shoot(q, dt, open) } else everyone(c) }
         if (hole || world == World.ORBIT) {
-            if (want > 0 || amp > 0 || look.moving && company) place += dt; tintGlass(hue, 0f); pic.colorFilter = scenery.of(hue, by, 0f, 1f); val hour = (System.currentTimeMillis() + java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis())).mod(86_400_000L) / 3_600_000f
-            places.draw(c, wide, place, dx, dy, min(1f, level * burn + .4f * flare), (1 - soft(open)) * shown * min(1f, burn) * (if (hole) lerp(.8f, 1f, stir) else 1f), side, if (look.daylight) Sky.dark(hour) else 1f, pic, glass)
+            glassRows(rowsB, hue); Tint.rows(rowsA, hue, by, 1f); val hour = (System.currentTimeMillis() + java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis())).mod(86_400_000L) / 3_600_000f
+            places.draw(c, fade, K, wide, place, dx, dy, min(1f, level * burn + .4f * flare), (1 - soft(open)) * shown * min(1f, burn) * (if (hole) lerp(.8f, 1f, stir) else 1f), side, if (look.daylight) Sky.dark(hour) else 1f, rowsA, rowsB)
         }
         // Everybody passes behind the time, names and all, so there's always a clock to read.
         when {
@@ -278,11 +298,11 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
             else -> everyone(c)
         }
         if (!bending && world.habitat == Habitat.SPACE) shoot(c, dt, open)
-        if (world == World.KOI) { val k = shown * lerp(1f, .3f, soft(open)); val dim = lerp(1f, lerp(.5f, 1f, look.nightLevel), night); veil.colorFilter = padTint.of(hue, by, 0f, .60f * k * dim * burn); lilyTint.of(hue, by, 0f, .66f * k * dim * burn).let { hair2.colorFilter = it }; wild.pads(c, wide, now, dx, dy, veil, hair2) { x, y -> push(x, y) }; veil.colorFilter = null }
+        if (world == World.KOI) { val k = shown * lerp(1f, .3f, soft(open)); val dim = lerp(1f, lerp(.5f, 1f, look.nightLevel), night); veil.colorFilter = padTint.of(hue, by, 0f, .60f * k * dim * burn); lilyTint.of(hue, by, 0f, .66f * k * dim * burn).let { hair2.colorFilter = it }; wild.pads(c, wide, flow, dx, dy, veil, hair2) { x, y -> push(x, y) }; veil.colorFilter = null }
         if (world.habitat == Habitat.POND) circles(c, hue, by, 1 - .6f * soft(open))
         if (world == World.OCEAN) glimmer(c, dt, hue, by)
         if (since < 3 && look.surge) { val e = since / 3; hair.color = hue; hair.alpha = (150 * (1 - e) * (1 - e) * (1 - open)).toInt(); hair.strokeWidth = 1.5f; for (q in 0..1) { val rr = size * .7f + (since - q * .35f).coerceAtLeast(0f) * 230; c.drawOval(cx - rr, cy - rr * .6f, cx + rr, cy + rr * .6f, hair) } }
-        if (world == World.GALE && open < .9f) { swell.shader.setFloatUniform("t", now); swell.shader.setFloatUniform("foot", cy + size * .36f); swell.shader.setFloatUniform("much", .30f * (1 - soft(open)) * shown); swell.draw(c, K, wide) { q -> time(q, cx, cy, size, hue, level, open, 1f, false) } }
+        if (world == World.GALE && open < .9f) { swell.shader.setFloatUniform("t", flow); swell.shader.setFloatUniform("alive", alive); swell.shader.setFloatUniform("foot", cy + size * .36f); swell.shader.setFloatUniform("much", .30f * (1 - soft(open)) * shown); swell.draw(c, K, wide) { q -> time(q, cx, cy, size, hue, level, open, 1f, false) } }
         val fill = if (look.power == Power.FILL) lerp(1f, full, cell) else 1f; val bright = if (world.habitat == Habitat.SEA || world.habitat == Habitat.STORM || world == World.DEEP || world == World.MOTHS) level * lerp(1f, burn, .8f) else level
         val wet = rings.isNotEmpty() && world.habitat == Habitat.POND && open < .5f; val face: (Canvas) -> Unit = { q -> time(q, cx, cy, size, hue, min(1f, bright + .35f * flare), open, fill, true); if (ch != null && cell > .01f && open < 1) around(q, Charge(full, ch.charging, ch.minutes), cx, cy, size, blend(Color.BLACK, hue, min(1f, bright) * cell * (1 - open)), open) }
         if (wet) { val a = FloatArray(24); rings.forEachIndexed { j, q -> a[j * 4] = q[0]; a[j * 4 + 1] = q[1]; a[j * 4 + 2] = now - q[2]; a[j * 4 + 3] = q[3] }; ripple.shader.setFloatUniform("ring", a); ripple.shader.setIntUniform("n", rings.size); ripple.draw(c, K, wide, face) } else face(c)
@@ -291,10 +311,10 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         reading?.let { if (it.read > .25f) letter(c, it, hue, unit((it.read - .25f) / .75f)) }
         next(want, company, clock)
     }
-    private val clockAt = floatArrayOf(440f, 196f, 170f); private val padTint = Tint(); private val lilyTint = Tint(); private val hair2 = Paint(Paint.FILTER_BITMAP_FLAG); private val wingTint = Tint(); private val furTint = Tint()
+    private val clockAt = floatArrayOf(440f, 196f, 170f); private val padTint = Tint(); private val lilyTint = Tint(); private val hair2 = Paint(Paint.FILTER_BITMAP_FLAG); 
 
     /** The battery and the small print, underneath the time or around it. */
-    private fun around(c: Canvas, ch: Charge, x: Float, y: Float, z: Float, colour: Int, open: Float) { val s = look.style; face.power(c, if (look.power == Power.COLON && !s.dots) Power.LINE else look.power, s, ch, x, y, z * s.fit, s.foot, colour, wide, dx, dy, now) }
+    private fun around(c: Canvas, ch: Charge, x: Float, y: Float, z: Float, colour: Int, open: Float) { val s = look.style; face.power(c, if (look.power == Power.COLON && !s.dots) Power.LINE else look.power, s, ch, x, y, z * s.fit, s.foot, colour, wide, dx, dy, flow, alive) }
 
     /** A shooting star, once in a while, but only when something else is moving already. */
     private fun shoot(c: Canvas, dt: Float, open: Float) {
@@ -315,17 +335,17 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
     }
     private fun push(x: Float, y: Float): Pair<Float, Float> { var ox = 0f; var oy = 0f; for (q in rings) { val t = now - q[2]; val ex = x - q[0]; val ey = y - q[1]; val d = hypot(ex, ey) + 1; val f = t * 74 - 24; val w = (d - f) / 34; if (abs(w) < 3) { val m = 7.5f * q[3] * exp(-w * w) * sin((d - f) * .16f) * (1 - t / 4.5f); ox += ex / d * m; oy += ey / d * m } }; return ox to oy }
 
-    private fun pass(c: Canvas, dt: Float, hue: Int, by: Float, much: Float) { visitor += dt / 74; if (visitor > 1) { visitor = -1f; dress(); return }; wild.storm(c, VISITOR, lerp(-430f, wide + 430, visitor), blend(DEEP, hue, by), .11f * much * soft(visitor * 7) * soft((1 - visitor) * 7)) }
+    private fun pass(c: Canvas, dt: Float, hue: Int, by: Float, much: Float) { visitor += dt / 74; if (visitor > 1) { visitor = -1f; dress(); return }; wild.storm(c, fade, VISITOR, lerp(-430f, wide + 430, visitor), blend(DEEP, hue, by), .11f * much * soft(visitor * 7) * soft((1 - visitor) * 7)) }
 
     /** The great moth. It fills the screen and more, so it's drawn once and everybody is somewhere on it. */
     private fun great(c: Canvas, dt: Float, level: Float, hue: Int, by: Float, shown: Float, open: Float, burn: Float) {
-        val me = ones.maxByOrNull { it.read }?.takeIf { it.read > 0 }; val e = soft(me?.read ?: 0f); val eye = Wild.EYES[(me?.swim?.slot ?: 0) % 4]; val breath = 1 - .022f * (1 + sin(now * .55f)); val z = 520 * lerp(1f, 1.9f, e)
+        val me = ones.maxByOrNull { it.read }?.takeIf { it.read > 0 }; val e = soft(me?.read ?: 0f); val eye = Wild.EYES[(me?.swim?.slot ?: 0) % 4]; val breath = 1 - .022f * (1 + sin(flow * .55f)); val z = 520 * lerp(1f, 1.9f, e)
         val ox = lerp(wide / 2 + dx * .7f, wide * .215f - eye.first * breath * z, e) + (me?.drag ?: 0f) * e; val oy = lerp(212 + dy * .6f, 200 - eye.second * z, e); val dim = lerp(1f, lerp(.45f, 1f, look.nightLevel), night) * shown;         // It sinks back into the dark while nobody's written, which is most of the time.
         val base = lerp(.21f, .07f, soft(open)) * lerp(.5f, 1f, stir) * dim * burn
-        veil.colorFilter = wingTint.of(hue, by, 0f, base); hair2.colorFilter = furTint.of(hue, by, 0f, base * 1.35f); c.save(); c.translate(ox, oy); c.scale(z / 100, z / 100); wild.great(c, breath, z / 100, veil, hair2); c.restore(); veil.colorFilter = null
+        Tint.rows(rowsA, hue, by, base); Tint.rows(rowsB, hue, by, base * 1.35f); c.save(); c.translate(ox, oy); c.scale(z / 100, z / 100); wild.great(c, fade, breath, z / 100, rowsA, rowsB); c.restore()
         for (o in ones) {
             val s = o.swim; val at = Wild.EYES[s.slot % 4]; o.x = ox + at.first * breath * z; o.y = oy + at.second * z; o.glow = ease(o.glow, 1f, dt, 1.1f); val gone = if (o.sent != 0 || o.leaving) soft(o.out) else 0f
-            val a = o.glow * (1 - gone) * (1 - soft(o.push)) * (if (look.nightShow == "nothing") 1 - night else 1f); val swell = lerp(.80f + .20f * sin(now * .42f + s.slot * 1.9f), 1f, soft(o.read)); val blink = ((now * .19f + s.slot * .37f).mod(1f) / .045f).let { if (it < 1) sin(it * PI.toFloat()) else 0f }
+            val a = o.glow * (1 - gone) * (1 - soft(o.push)) * (if (look.nightShow == "nothing") 1 - night else 1f); val swell = lerp(.80f + .20f * sin(flow * .42f + s.slot * 1.9f), 1f, soft(o.read)); val blink = ((now * .19f + s.slot * .37f).mod(1f) / .045f).let { if (it < 1) sin(it * PI.toFloat()) else 0f }
             // It looks at your finger, for as long as it's there.
             val seen = if (SystemClock.uptimeMillis() - touched < 1700) 1f else 0f; val d = hypot(fingerX - o.x, fingerY - o.y) + 1; o.lampX = ease(o.lampX, seen * (fingerX - o.x) / d, dt, 5f); o.lampY = ease(o.lampY, seen * (fingerY - o.y) / d, dt, 5f)
             pic.colorFilter = eyeTint(o, hue, by, swell * dim * (1 + .5f * o.poke * (1 - e))); pic.alpha = (a * 255).toInt(); wild.eye(c, s.slot % 4, o.x, o.y, z, o.lampX, o.lampY, max(blink, gone), pic, swell, blend(Color.WHITE, hue, by * .85f)); pic.alpha = 255
@@ -337,7 +357,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         return ColorMatrixColorFilter(floatArrayOf(r * LUM[0] * 1.7f * m + q, r * LUM[1] * 1.7f * m, r * LUM[2] * 1.7f * m, 0f, 0f, g * LUM[0] * 1.7f * m, g * LUM[1] * 1.7f * m + q, g * LUM[2] * 1.7f * m, 0f, 0f, b * LUM[0] * 1.7f * m, b * LUM[1] * 1.7f * m, b * LUM[2] * 1.7f * m + q, 0f, 0f, 0f, 0f, 0f, 1f, 0f)) }
 
     private val veil = Paint()
-    private fun trees() = Roam.x(minute) * Wood.room(wide)
+    private fun trees() = Roam.x(minute) * Wood.room(wide) * if (look.drift == "just") .4f else 1f
     /** The trees, whoever's between them, and the light from their eyes on the bark. Names go in and out of the trees with the eyes that they belong to. */
     private fun forest(c: Canvas, dt: Float, cx: Float, cy: Float, level: Float, hue: Int, by: Float, shown: Float, open: Float, burn: Float) {
         if (wood.here) grown = min(1f, grown + dt / 1.6f)
@@ -351,17 +371,21 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         val hidden = 1 - soft(grown) * shown * (1 - .72f * soft(open)); if (hidden > .004f) { veil.color = Color.argb((hidden * 255).toInt(), 0, 0, 0); c.drawRect(0f, 0f, wide, TALL, veil) }
     }
 
+    /** Whether the small movements should be going on: while somebody's here, or all the time if you'd rather. */
+    private fun gentle() = look.idle == "always" || look.idle == "charging" && charge?.charging == true || look.moving && (reading != null || ones.any { it.sent == 0 && !it.leaving })
+    /** Whether there's anything of that sort to see. */
+    private fun small() = look.world == World.GALE || look.world == World.HOLE || look.world == World.GREAT || look.world == World.KOI || cell > .01f && (look.power == Power.LINE && charge?.charging == true || look.power == Power.STARS || look.power == Power.TIDE || look.power == Power.FILL)
     /** Works out how soon to draw again, and lets the screen slow down when there's nothing to draw. */
     private fun next(want: Float, company: Boolean, clock: Long) {
-        var lively = clock - touched < 1500 || reading != null && clock - openedAt < 2500 || sweep < 1.4f || lit < 1 || change < 1 || wood.here && grown < 1 || now - surged < 3.6f || sparks.isNotEmpty()
+        var lively = clock - touched < 1500 || bottom != lifted || reading != null && clock - openedAt < 2500 || sweep < 1.4f || lit < 1 || change < 1 || wood.here && grown < 1 || now - surged < 3.6f || sparks.isNotEmpty()
         for (o in ones) lively = lively || o.held || o.leaving || o.sent != 0 || o.drag != 0f || o.poke > 0 || o.read != (if (o === reading) 1f else 0f)
         val settling = want > 0 || amp > 0 || night != (if (dark && look.night) 1f else 0f) || high > .003f && high < .997f || cell > .003f && cell < .997f || rings.isNotEmpty() || visitor >= 0 || (look.world == World.GREAT || look.world == World.HOLE) && (stir > 0 && stir < 1 || (stir > .5f) != ones.any { it.sent == 0 && !it.leaving }) || look.powerWhen == "touch" && look.power != Power.OFF && clock - touched < 7000
         // The storm is dark most of the time, and then there's nothing to draw at all until the next flash.
         val storm = look.world.habitat == Habitat.STORM; val busy = if (storm) ones.any { now - it.struck < Wild.DARK || it.tag < 1 } else look.moving && company || ones.any { it.tag < 1 || !look.moving && entering(it) }
-        val going = settling || busy || reading != null
+        val still = small() && (gentle() || alive > 0); val going = settling || busy || reading != null || still
         // Moths that have settled only breathe, which doesn't need every frame that the screen has.
-        val calm = !settling && reading == null && look.world.habitat == Habitat.MOTH && ones.none { it.swim.flying }
-        val p = if (lively) 120 else if (going) (if (calm) min(look.frames, 30) else look.frames) else 0
+        val calm = !settling && reading == null && look.world.habitat == Habitat.MOTH && ones.none { it.swim.flying } && !still
+        val p = if (lively) 120 else if (going) (if (calm) min(look.frames, 30) else if (still && !settling && !busy && reading == null) min(look.frames, 60) else look.frames) else 0
         if (p != pace) { pace = p; if (Build.VERSION.SDK_INT >= 35) requestedFrameRate = if (p == 0) REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE else p.toFloat(); onPace?.invoke(p) }
         removeCallbacks(again); var rest = 60_015 - System.currentTimeMillis() % 60_000
         if (storm && company && look.moving) rest = min(rest, max(30L, ((nextFlash - now) * 1000).toLong()))
@@ -451,7 +475,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
             val t = now - o.struck; val name = scene(k, if (e > .02f) 2 else o.shot); val held = .70f + .05f * sin(now * 1.3f) + .09f * sin(now * 3.7f) * sin(now * .9f)
             var v = Wild.glow(t) * (1 - e) * (1 - soft(o.push)) + e * held; if (o.sent != 0) v = max(v * (1 - out), .9f * Wild.glow(out * 3.2f)) * (1 - soft((out - .7f) / .3f)) else if (o.leaving) v *= 1 - soft(out)
             if (look.nightShow == "nothing") v *= 1 - night; o.glow = v; o.x = lerp(o.lane.coerceIn(212f, wide - 212) + o.side * .6f + min(max(t, 0f), 6f) * 3, wide * .215f, e) + o.drag * lerp(.5f, 1f, e); o.y = 214f; val ink = blend(o.ink, hue, by)
-            wild.storm(c, name, o.x, ink, v * .88f * shown * low); if (world == World.GALE && o.shot < 2 && t > .1f && t < 1.1f && e < .02f) wild.bolt(c, o.x - 710 + if (o.shot == 0) 450 else 950, (o.struck * 97).toInt(), blend(BOLT, hue, by), unit(1.15f - t) * .92f * shown * low)
+            wild.storm(c, fade, name, o.x, ink, v * .88f * shown * low); if (world == World.GALE && o.shot < 2 && t > .1f && t < 1.1f && e < .02f) wild.bolt(c, o.x - 710 + if (o.shot == 0) 450 else 950, (o.struck * 97).toInt(), blend(BOLT, hue, by), unit(1.15f - t) * .92f * shown * low)
             // Once it's gone dark again, it gets ready to be seen from somewhere else.
             if (t > Wild.DARK && t < 60 && o.shot >= 0) { val q = Random.nextInt(3); o.struck = -99f; if (q != o.shot) { o.shot = q; dress() } }
             return
@@ -499,11 +523,11 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         small.textSize = o.point * K
         // While one is off the edge its name waits there, so you never miss that somebody's written.
         // In the forest it stays with the eyes instead, and goes behind the same trees.
-        val habitat = o.kind.habitat; val x = if (wood) o.x else (if (habitat == Habitat.STORM && !o.lane.isNaN()) o.lane + o.side * .3f / max(2, o.sharing) + dx * .12f else o.x).let { val m = o.half + if (lens) 42 else 14; it.coerceIn(m, max(m, wide - m)) }; val under = (o.y + o.kind.tag * lerp(1f, s.near, .6f) + 6).coerceIn(22f, TALL - 10)
+        val habitat = o.kind.habitat; val x = if (wood) o.x else (if (habitat == Habitat.STORM && !o.lane.isNaN()) o.lane + o.side * .3f / max(2, o.sharing) + dx * .4f else o.x).let { val m = o.half + if (lens) 42 else 14; it.coerceIn(m, max(m, wide - m)) }; val under = (o.y + o.kind.tag * lerp(1f, s.near, .6f) + 6).coerceIn(22f, TALL - 10)
         // A second line would be lost in the bushes, so then it goes above the eyes.
         var y = if (o.rest.isNotEmpty() && under > 318) o.y - 25 - o.point * 1.02f else under
         when (habitat) {
-            Habitat.STORM -> y = (if (look.world == World.GALE) 252f else 374f) + dy * .3f - 23 * o.line
+            Habitat.STORM -> y = (if (look.world == World.GALE) 252f else 372f) + dy * .45f - 23 * o.line
             Habitat.POND -> y = (o.y + 32 + 58 * abs(sin(s.heading)) * o.close).coerceIn(22f, TALL - 12)
             Habitat.MOTH -> { val z = s.size * o.close; val below = if (look.world == World.GREAT) (if (s.slot < 2) -1f else 1f) else if (o.y < s.homeY) -1f else 1f; o.lean += (below - o.lean) * min(1f, dt * 2.2f); y = (o.y + if (look.world == World.GREAT) (if (o.lean < 0) -56f else 68f) else lerp(-78f, 90f, (o.lean + 1) / 2) * z / .85f).coerceIn(20f, TALL - 12) }
             // Always on the outside, where it's bent the least.
@@ -530,25 +554,40 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         if (m == 0) for (o in ones) o.swim.nod()
         val t = DateFormat.format(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm", now).toString()
         if (t != text) { before = text; beforeH = shownH; beforeM = shownM; text = t; shownH = hour; shownM = m; change = if (gently && before.length == t.length) 0f else 1f }
-        today = DateFormat.format(DateFormat.getBestDateTimePattern(resources.configuration.locales[0], "EEEEdMMMM"), now).toString()
+        dates.set(now, look.dated, resources.configuration.locales[0])
         alarm = if (!look.alarm) "" else runCatching { context.getSystemService(android.app.AlarmManager::class.java).nextAlarmClock?.triggerTime }.getOrNull()?.takeIf { it - now.time < 86_400_000L * 2 }?.let { DateFormat.format(if (DateFormat.is24HourFormat(context)) "EEE HH:mm" else "EEE h:mm a", Date(it)).toString() }.orEmpty()
     }
 
     /** The time, in whichever style it has. [fill] is how far up it's lit, and [front] is false for its reflection. */
     private fun time(c: Canvas, x: Float, y: Float, size: Float, hue: Int, level: Float, open: Float, fill: Float, front: Boolean) {
         val style = look.style; val k = lerp(if (look.world == World.FOREST) lerp(level, 1f, .35f * (1 - night)) else level, max(level, .75f * lerp(1f, .6f, night)), open)
-        if (style == Style.GLASS) { if (fill < 1) { glass(c, x, y, size, hue, k * .26f, open, front); c.save(); c.clipRect(-100f, face.cut(y, size, fill, now), wide + 100, TALL * 2); glass(c, x, y, size, hue, k, open, false); c.restore() } else glass(c, x, y, size, hue, k, open, front) }
+        if (style == Style.GLASS) { if (fill < 1) { glass(c, x, y, size, hue, k * .26f, open, front); c.save(); c.clipRect(-100f, face.cut(y, size, fill, flow), wide + 100, TALL * 2); glass(c, x, y, size, hue, k, open, false); c.restore() } else glass(c, x, y, size, hue, k, open, front) }
         else {
             val z = size * lerp(style.fit, min(style.fit, .8f), open); val on = soft(lit * 1.6f - .3f); val full = DateFormat.is24HourFormat(context); val sweepUp = if (sweep < 1.4f) exp(-((sweep - .5f) / .45f).let { it * it }) * .35f * (1 - open) else 0f; val colour = blend(Color.BLACK, hue, min(1f, k + sweepUp) * on)
             face.column = if (look.power == Power.COLON && cell > .5f && open < .5f && front) (charge?.level ?: 1f) * if (now - surged < 3.4f) soft((now - surged) / 2.8f) else 1f else -1f; face.dots = if (look.seconds && System.currentTimeMillis() / 1000 % 2 == 1L) .38f else 1f
-            val e = soft(change); if (e >= 1) face.time(c, style, shownH, shownM, full, x, y, z, colour, fill, now)
-            else if (look.turn == "dust" && front) { dust.shader.setFloatUniform("gone", change); dust.draw(c, K, wide) { q -> face.time(q, style, beforeH, beforeM, full, x, y, z, colour, fill, now) }; if (e > .45f) face.time(c, style, shownH, shownM, full, x, y, z, blend(Color.BLACK, colour, (e - .45f) / .55f), fill, now) }
+            val e = soft(change); if (e >= 1) face.time(c, style, shownH, shownM, full, x, y, z, colour, fill, flow)
+            else if (look.turn == "dust" && front) { dust.shader.setFloatUniform("gone", change); dust.draw(c, K, wide) { q -> face.time(q, style, beforeH, beforeM, full, x, y, z, colour, fill, flow) }; if (e > .45f) face.time(c, style, shownH, shownM, full, x, y, z, blend(Color.BLACK, colour, (e - .45f) / .55f), fill, flow) }
             // There's never a moment with both of them there.
-            else if (e < .5f) face.time(c, style, beforeH, beforeM, full, x, y + if (look.turn == "fade") 0f else -e * size * .08f, z, blend(Color.BLACK, colour, 1 - 2 * e), fill, now) else face.time(c, style, shownH, shownM, full, x, y + if (look.turn == "fade") 0f else (1 - e) * size * .08f, z, blend(Color.BLACK, colour, 2 * e - 1), fill, now)
+            else if (e < .5f) face.time(c, style, beforeH, beforeM, full, x, y + if (look.turn == "fade") 0f else -e * size * .08f, z, blend(Color.BLACK, colour, 1 - 2 * e), fill, flow) else face.time(c, style, shownH, shownM, full, x, y + if (look.turn == "fade") 0f else (1 - e) * size * .08f, z, blend(Color.BLACK, colour, 2 * e - 1), fill, flow)
         }
-        if (!front || open >= 1 || size < 40) return; val small = this.small; val words = listOf(if (look.date) today else "", if (alarm.isEmpty()) "" else "Alarm $alarm").filter { it.isNotEmpty() }.joinToString("   ·   "); if (words.isEmpty()) return
-        val under = y + size * style.fit * style.foot + (if (cell > .1f && look.power in UNDER) max(24f, size * .20f) else 0f) + if (size < 100) 12 else 16; c.save(); c.scale(1 / K, 1 / K); small.textSize = 19 * K * look.textSize; small.color = hue; small.alpha = (k * 215 * (1 - open) * soft(lit * 2 - 1)).toInt(); c.drawText(words, x * K, under * K, small); c.restore()
+        if (front && open < 1 && size >= 40) written(c, x, y, size, hue, k * (1 - open) * soft(lit * 2 - 1))
     }
+
+    private fun dateZ() = 19f * look.dateSize
+    /** The date and the next alarm. Anywhere that isn't by the time, the date wanders by itself. */
+    private fun written(c: Canvas, x: Float, y: Float, size: Float, hue: Int, k: Float) {
+        val small = this.small; val at = look.dateAt; val style = look.style; val near = look.dateX == 0f && look.dateY == 0f; var below = y + size * style.fit * style.foot + (if (cell > .1f && look.power in UNDER) max(24f, size * .20f) else 0f) + if (size < 100) 0f else 4f
+        fun line(t: String) { c.save(); c.scale(1 / K, 1 / K); small.textSize = 19 * K * look.textSize; small.color = hue; small.alpha = (k * 215).toInt(); c.drawText(t, x * K, (below + 13) * K, small); c.restore(); below += 24 }
+        if (look.date) {
+            val z = dateZ(); val half = dates.half(z, look.dateFace); val tall = dates.tall(z); val ink = blend(if (look.dateInk <= 1 && look.dateInk >= 0) hue else if (look.dateInk == 2) SOFT_WHITE else look.dateInk, hue, night)
+            val px: Float; val py: Float
+            if (at == "under" || at == "above") { px = x; py = if (at == "under") below else y - size * style.fit * (if (style == Style.STACKED) .82f else if (style == Style.DAY) .64f else .46f) - tall - 4; if (at == "under" && near) below += tall + 6 }
+            else { val (mx, my) = if (look.drift == "just") 7f to 5f else if (look.drift == "little") 20f to 11f else 60f to 26f; val rx = (Roam.x(minute + 37) + 1) * mx; val ry = (Roam.y(minute + 19) + 1) * my; px = if (at[1] == 'l') 26 + half + rx else wide - 26 - half - rx; py = if (at[0] == 't') 18 + ry else TALL - 18 - tall - ry }
+            val inX = min(half + 6, wide / 2); dates.draw(c, (px + look.dateX).coerceIn(inX, wide - inX), (py + look.dateY).coerceIn(5f, max(5f, bottom - tall - 5)), z, look.dateFace, ink, k * .84f)
+        }
+        if (alarm.isNotEmpty()) line("Alarm $alarm")
+    }
+
 
     private fun glass(c: Canvas, x: Float, y: Float, size: Float, hue: Int, k: Float, open: Float, front: Boolean) {
         val w = look.weight; var total = 0f; for (ch in text) total += numbers.step(w, ch); val line = y + size * .352f; var at = x - total * size / 2; val n = text.length; val turn = look.turn; val e = soft(change)
@@ -589,6 +628,8 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         m[18] = 1f; glass.colorFilter = ColorMatrixColorFilter(ColorMatrix(m))
     }
 
+    private fun glassRows(out: FloatArray, hue: Int) { val white = lerp(1f, .25f, night); for (r in 0..2) { val h = (if (r == 0) Color.red(hue) else if (r == 1) Color.green(hue) else Color.blue(hue)) / 255f; out[r * 3] = h; out[r * 3 + 1] = lerp(h, 1f, white); out[r * 3 + 2] = 0f } }
+
     /** Shows a creature in one colour, by how bright each part of it is, and brighter while [gain] lasts. Black stays black. */
     private class Tint {
         private val m = FloatArray(20)
@@ -600,6 +641,10 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
             this.hue = hue; this.by = by; by2 = times; m.fill(0f)
             for (r in 0..2) { val h = (if (r == 0) Color.red(hue) else if (r == 1) Color.green(hue) else Color.blue(hue)) / 255f; for (q in 0..2) m[r * 5 + q] = ((if (r == q) 1 - by else 0f) + by * 1.3f * h * LUM[q]) * times }
             m[18] = 1f; return ColorMatrixColorFilter(ColorMatrix(m)).also { last = it }
+        }
+        companion object {
+            /** The same, for things drawn smoothly. */
+            fun rows(out: FloatArray, hue: Int, by: Float, shine: Float) { for (r in 0..2) { val h = (if (r == 0) Color.red(hue) else if (r == 1) Color.green(hue) else Color.blue(hue)) / 255f; for (q in 0..2) out[r * 3 + q] = ((if (r == q) 1 - by else 0f) + by * 1.3f * h * LUM[q]) * shine } }
         }
     }
 
@@ -626,14 +671,18 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
     override fun performClick(): Boolean { super.performClick(); return true }
 
     private val hold = Runnable { if (moved == 0 && reading == null) { moved = 3; from?.held = false; from = null; feel.press(); onHold?.invoke() } }
-    private var spread = 0f; private var wasSize = 0; private var wasX = 0; private var wasY = 0; private var pinched = false
+    private var spread = 0f; private var wasSize = 0; private var wasX = 0; private var wasY = 0; private var pinched = false; private var onDate = false; private var wasDX = 0; private var wasDY = 0
     /** One finger moves the time and two change how big it is. Near the middle it settles into place. */
     private fun adjust(e: MotionEvent) {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; wasX = store.atX; wasY = store.atY; pinched = false; moved = 0 }
-            MotionEvent.ACTION_POINTER_DOWN -> { spread = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)); wasSize = store.clockSize; pinched = true }
-            MotionEvent.ACTION_MOVE -> if (pinched) { if (e.pointerCount > 1 && spread > 0) (wasSize * hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)) / spread).toInt().coerceIn(50, 170).let { if (it != store.clockSize) store.clockSize = it } } else if (moved != 0 || hypot(e.x - downX, e.y - downY) > slop) {
-                moved = 1; val x = (wasX + (e.x - downX) / K).toInt().coerceIn(-300, 300).let { if (abs(it) < 9) 0 else it }; val y = (wasY + (e.y - downY) / K).toInt().coerceIn(-150, 170).let { if (abs(it) < 7) 0 else it }
+            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; wasX = store.atX; wasY = store.atY; wasDX = store.dateX; wasDY = store.dateY; pinched = false; moved = 0; val px = e.x / K; val py = e.y / K; onDate = look.date && dates.box.let { px > it.left - 18 && px < it.right + 18 && py > it.top - 12 && py < it.bottom + 14 } }
+            MotionEvent.ACTION_POINTER_DOWN -> { spread = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)); wasSize = if (onDate) store.dateSize else store.clockSize; pinched = true; moving(true) }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (moved != 0 || pinched) moving(false)
+            MotionEvent.ACTION_MOVE -> if (pinched) { if (e.pointerCount > 1 && spread > 0) (wasSize * hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)) / spread).toInt().let { if (onDate) it.coerceIn(60, 300).let { v -> if (v != store.dateSize) store.dateSize = v } else it.coerceIn(50, 170).let { v -> if (v != store.clockSize) store.clockSize = v } } } else if (onDate && (moved != 0 || hypot(e.x - downX, e.y - downY) > slop)) {
+                if (moved == 0) moving(true); moved = 1; val x = (wasDX + (e.x - downX) / K).toInt().coerceIn(-900, 900).let { if (abs(it) < 9) 0 else it }; val y = (wasDY + (e.y - downY) / K).toInt().coerceIn(-400, 400).let { if (abs(it) < 7) 0 else it }
+                if (x != store.dateX || y != store.dateY) { if (x == 0 && store.dateX != 0 || y == 0 && store.dateY != 0) feel.edge(); store.dateX = x; store.dateY = y }
+            } else if (moved != 0 || hypot(e.x - downX, e.y - downY) > slop) {
+                if (moved == 0) moving(true); moved = 1; val x = (wasX + (e.x - downX) / K).toInt().coerceIn(-300, 300).let { if (abs(it) < 9) 0 else it }; val y = (wasY + (e.y - downY) / K).toInt().coerceIn(-150, 170).let { if (abs(it) < 7) 0 else it }
                 if (x != store.atX || y != store.atY) { if (x == 0 && store.atX != 0 || y == 0 && store.atY != 0) feel.edge(); store.atX = x; store.atY = y }
             }
         }

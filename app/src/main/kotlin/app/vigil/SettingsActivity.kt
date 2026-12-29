@@ -147,6 +147,7 @@ class SettingsActivity : Activity(), SensorEventListener {
         val known = store.people(store.world.habitat).size
         link("Everyone who writes to you", if (known == 0) "Fills in as they do" else "$known so far. Choose which $one they are, their colour, how close they come and who buzzes") { who(one) }
         switch("Silent notifications too", store.silentToo) { store.silentToo = it; Inbox.listener?.reread() }
+        three("The phone's own charging notices", listOf("show" to "Show them", "hide" to "Hide them here", "clear" to "Clear them from the phone"), store.chargeNotice) { store.chargeNotice = it; Inbox.listener?.reread() }
 
         head("Your set-up")
         note("Take your scenes, clocks, colours, looks and people to another device, or get them from one. Vigil has no internet access, so it makes a file and Filex carries it.")
@@ -248,6 +249,10 @@ class SettingsActivity : Activity(), SensorEventListener {
     private fun switch(label: String, now: Boolean, about: String? = null, set: (Boolean) -> Unit) {
         put(Switch(this).apply { text = label; textSize = 16f; setTextColor(plain); typeface = resources.getFont(R.font.saira_400); isChecked = now; minHeight = dp(48); thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(bright, soft)); trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(bright, soft)); setOnCheckedChangeListener { _, on -> feel.press(); set(on) } }, 12)
         if (about != null) list.addView(words(about, 15f, soft))
+    }
+
+    private fun three(label: String, all: List<Pair<String, String>>, now: String, set: (String) -> Unit) {
+        put(words(label, 16f, plain)); row { for ((v, t) in all) it.addView(pill(t, v == now) { set(v); build() }, share()) }
     }
 
     private fun link(label: String, about: String, tap: () -> Unit) = put(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = shape(edge); setPadding(dp(16), dp(14), dp(16), dp(14)); addView(words(label, 16f, plain)); addView(words(about, 14f, soft), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }); setOnClickListener { feel.press(); tap() } }, 18)

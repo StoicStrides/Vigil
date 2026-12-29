@@ -16,6 +16,7 @@ class Look(s: Store) {
     val style = Style.of(s.style); val power = Power.of(s.power); val powerWhen = s.powerWhen; val turn = s.turn; val atX = s.atX.toFloat(); val atY = s.atY.toFloat(); val alarm = s.alarm; val seconds = s.seconds
     /** Anyone's own colour, unless it's been changed: 0 is their own, 1 is the clock's, and anything else is a colour. */
     val nameInk = s.nameInk; val textInk = s.textInk; val textSize = s.textSize / 100f
+    val dated = Dated.of(s.dateStyle); val dateAt = s.dateAt; val dateFace = s.dateFace; val dateSize = s.dateSize / 100f; val dateX = s.dateX.toFloat(); val dateY = s.dateY.toFloat(); val dateInk = s.dateInk; val drift = s.drift; val idle = s.idle
     val busy = s.busy; val realMoon = s.realMoon
     val bend = s.bend; val meteors = s.meteors; val surge = s.surge; val wake = s.wake; val daylight = s.daylight
     val namesOnly = s.namesOnly; val night = s.night; val nightColour = s.nightColour; val nightLevel = s.nightLevel / 100f; val nightShow = s.nightShow
@@ -62,6 +63,21 @@ class Store private constructor(private val prefs: SharedPreferences) {
     var weight by scopedNumber("weight", 200)
     var clockSize by scopedNumber("clockSize", 100)
     var date by flag("date", false)
+
+    var dateStyle by scoped("dateStyle", Dated.FULL.id)
+    /** What the date starts from: under or above the time, or in a corner. It can be dragged anywhere from there. */
+    var dateAt by scoped("dateAt", "under")          // under, above, tl, tr, bl, br
+    var dateFace by scoped("dateFace", "own")        // own, thin, regular, bold, old
+    var dateSize by scopedNumber("dateSize", 100)
+    var dateX by scopedNumber("dateX", 0)
+    var dateY by scopedNumber("dateY", 0)
+    var dateInk by scopedNumber("dateInk", 1)
+    /** How far everything that's always lit wanders, to protect the screen. */
+    var drift by text("drift", "little")             // just, little, far, all
+    /** Whether the small movements carry on when nobody's written: the light on the charging line, the water and so on. */
+    var idle by text("idle", "rest")                 // rest, charging, always
+    /** What happens to the phone's own notices about charging. */
+    var chargeNotice by text("chargeNotice", "hide")       // show, hide, clear
 
     var moving by flag("moving", true)
     var speed by number("speed", 100)
@@ -176,7 +192,7 @@ class Store private constructor(private val prefs: SharedPreferences) {
         fun of(c: Context) = one ?: Store(c.applicationContext.getSharedPreferences("vigil", Context.MODE_PRIVATE)).also { one = it }
         private fun c(s: String) = Color.parseColor(s)
         /** Everything that a look remembers. What's private, or about this phone, is left alone. */
-        private val WORN = setOf("scene", "style", "power", "powerWhen", "atX", "atY", "turn", "alarm", "seconds", "nameInk", "textInk", "textSize", "busy", "realMoon", "bend", "meteors", "surge", "wake", "daylight", "pulse", "colours", "moon", "eyeLight", "darkest", "brightest", "breath", "weight", "clockSize", "date", "moving", "speed", "tint")
+        private val WORN = setOf("scene", "style", "power", "powerWhen", "atX", "atY", "turn", "alarm", "seconds", "nameInk", "textInk", "textSize", "busy", "realMoon", "bend", "meteors", "surge", "wake", "daylight", "pulse", "colours", "moon", "eyeLight", "darkest", "brightest", "breath", "weight", "clockSize", "date", "dateStyle", "dateAt", "dateFace", "dateSize", "dateX", "dateY", "dateInk", "drift", "moving", "speed", "tint")
         private val NAMES = listOf("First", "Second", "Third")
         /** The scene's own colours come first, then everything else. */
         fun palette(w: World) = w.colours.mapIndexed { i, c -> "${NAMES[i]} of the scene's own" to c } + CLOCK.filter { it.second !in w.colours }

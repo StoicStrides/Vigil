@@ -1,6 +1,6 @@
-"""The rest of space: a ringed planet that turns, a comet, a far galaxy, a planet seen from orbit, and the black hole.
+"""The rest of space: a ringed planet that turns, a comet, a far galaxy, a planet seen from orbit.
 
-    python3 tools/art/worlds.py [ringed comet galaxy orbit hole station probe astronaut]
+    python3 tools/art/worlds.py [ringed comet galaxy orbit station probe astronaut]
 """
 import os, subprocess, sys
 import cv2
@@ -89,13 +89,8 @@ def orbit():
     sun = 172.0; s = np.exp(-(np.abs(X - sun) / 210) ** 1.25) * .9 + .10 * np.exp(-(np.abs(X) / 360) ** 4); air = np.exp(-(t / .8) ** 2) * 1.5 + np.where(t > 0, np.exp(-t / 3.0) * .34 + cloud * np.exp(-t / 9) * .16, np.exp(np.minimum(t, 0) / .8) * .5); hot = np.exp(-(np.abs(X - sun) / 46) ** 1.4) * np.exp(-(t / 1.0) ** 2); disc = np.exp(-(np.hypot(X - sun, (t + .4) * 1.0) / 2.6) ** 4) * 2.4; colour = np.clip(air * s, 0, 3); white = air * s ** 4 * .35 + hot * 1.4 + disc
     colour, white = (cv2.resize(v.astype(np.float32), None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA) for v in (colour, white)); colour, white = colour / (1 + colour * .4), white / (1 + white * .5); colour, white = np.clip(colour, 0, 1) ** (1 / 1.8), np.clip(white, 0, 1) ** (1 / 1.8); a = np.clip(np.maximum(colour, white), 0, 1); a = np.where(a < .02, 0, a); k_ = np.maximum(a, 1e-3); Image.fromarray(png(np.dstack([colour / k_, white / k_, 0 * a]), a)).save(os.path.join(SCENE, "orbit_air.webp"), lossless=True, method=5); print("orbit", colour.shape)
 
-def hole():
-    exe = "/tmp/hole"; subprocess.run(["cc", "-O3", "-march=native", "-ffast-math", "-fopenmp", os.path.join(HERE, "hole.c"), "-o", exe, "-lm"], check=True); hw, hh, k, n = 330, 190, 3, 6; subprocess.run([exe, str(hw), str(hh), str(k), str(n), "/tmp/hole.raw"], check=True); W, H = 2 * hw * k, 2 * hh * k; raw = np.memmap("/tmp/hole.raw", np.float32, "r", shape=(n, H, W, 2)); size = 0
-    for i in range(n): c, w = raw[i, ..., 0] * 1.0, raw[i, ..., 1] * 1.0; c, w = c * .62 / (1 + c * .62), w * .34 / (1 + w * .34); c, w = (np.clip((np.clip(v, 0, 1) ** (1 / 1.9) - .045) / .955, 0, 1) for v in (c, w)); a = np.maximum(c, w); k_ = np.maximum(a, 1e-3); f = os.path.join(SCENE, f"hole_{i}.webp"); Image.fromarray(png(np.dstack([c / k_, w / k_, 0 * a]), a)).save(f, lossless=True, method=4); size += os.path.getsize(f)
-    print("hole", W, H, size // 1024, "KB")
-
 if __name__ == "__main__":
-    todo = sys.argv[1:] or ["ringed", "comet", "galaxy", "orbit", "hole", "station", "probe", "astronaut"]
+    todo = sys.argv[1:] or ["ringed", "comet", "galaxy", "orbit", "station", "probe", "astronaut"]
     for f in os.listdir(OUT):
         if f.split("_")[0] in todo: os.remove(os.path.join(OUT, f))
     for t in todo: solid(t) if t in ("station", "probe", "astronaut") else globals()[t]()

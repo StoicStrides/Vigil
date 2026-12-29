@@ -73,9 +73,9 @@ class Wood(private val assets: AssetManager, private val ready: () -> Unit) {
         if (!here || !c.isHardwareAccelerated) return
         val first = when (part) { 0 -> 0; 1 -> if (far) 1 else 3; else -> if (near) 2 else 3 }; val last = when (part) { 0 -> if (far) 0 else if (near) 1 else 2; 1 -> if (near) 1 else 2; else -> 2 }
         if (first > last) return
-        val node = nodes[part]; val w = (wide * K + .5f).toInt(); val h = (TALL * K + .5f).toInt(); var i = 0
-        key[i++] = first * 4 + last; key[i++] = w; key[i++] = h; key[i++] = (moon * 96).toInt(); key[i++] = sky; key[i++] = (shift * 8).toInt(); key[i++] = n
-        for (q in 0 until n) { key[i++] = (x[q] * 1.25f).toInt() * 4096 + (y[q] * .8f).toInt(); key[i++] = (power[2][q] * 28).toInt(); key[i++] = tint[q] }
+        val node = nodes[part]; val w = (wide * K + .5f).toInt(); val h = (TALL * K + .5f).toInt(); var i = 0; grain = K
+        key[i++] = first * 4 + last; key[i++] = w; key[i++] = h; key[i++] = (moon * 250).toInt(); key[i++] = sky; key[i++] = (shift * 8).toInt(); key[i++] = n
+        for (q in 0 until n) { key[i++] = (x[q] * 1.25f).toInt() * 4096 + (y[q] * .8f).toInt(); key[i++] = (power[2][q] * 90).toInt(); key[i++] = tint[q] }
         while (i < KEY) key[i++] = 0
         if (!node.hasDisplayList() || !key.contentEquals(made[part])) {
             key.copyInto(made[part]); node.setPosition(0, 0, w, h); val r = node.beginRecording(w, h); r.scale(K, K)
@@ -85,12 +85,12 @@ class Wood(private val assets: AssetManager, private val ready: () -> Unit) {
         c.save(); c.scale(1 / K, 1 / K); c.drawRenderNode(node); c.restore()
     }
 
-    private val place = Matrix()
+    private val place = Matrix(); private var grain = 1f
     private fun mix(c: Canvas, row: Int, wide: Float, shift: Float) {
         val s = shaders[row]; val b = rows[row]; place.setScale(TALL / b.height, TALL / b.height); place.postTranslate(wide / 2 - MIDDLE + shift, 0f)
         s.setInputShader("tree", BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(place); filterMode = BitmapShader.FILTER_MODE_LINEAR })
         for (q in 0 until n) { at[q * 3] = x[q]; at[q * 3 + 1] = y[q]; at[q * 3 + 2] = power[row][q]; hue[q * 3] = Color.red(tint[q]) / 255f; hue[q * 3 + 1] = Color.green(tint[q]) / 255f; hue[q * 3 + 2] = Color.blue(tint[q]) / 255f }
-        s.setFloatUniform("moon", Color.red(sky) / 255f * moon, Color.green(sky) / 255f * moon, Color.blue(sky) / 255f * moon); s.setFloatUniform("at", at); s.setFloatUniform("tint", hue); s.setIntUniform("n", n)
+        s.setFloatUniform("moon", Color.red(sky) / 255f * moon, Color.green(sky) / 255f * moon, Color.blue(sky) / 255f * moon); s.setFloatUniform("at", at); s.setFloatUniform("tint", hue); s.setIntUniform("n", n); s.setFloatUniform("grain", grain)
         paint.shader = s; c.drawRect(0f, 0f, wide, TALL, paint)
     }
 
@@ -100,7 +100,7 @@ class Wood(private val assets: AssetManager, private val ready: () -> Unit) {
         const val MOST = 8; private const val KEY = 7 + MOST * 3; private const val MIDDLE = 480f
         private val ROWS = listOf("back", "mid", "front")
         private const val MIX = """
-            uniform shader tree; uniform float3 moon; uniform float3 at[8]; uniform float3 tint[8]; uniform int n;
+            uniform shader tree; uniform float3 moon; uniform float3 at[8]; uniform float3 tint[8]; uniform int n; uniform float grain;
             half4 main(float2 p) {
                 half4 t = tree.eval(p); if (t.a < .004) return half4(0);
                 float3 lit = float(t.r) * moon;
@@ -109,6 +109,7 @@ class Wood(private val assets: AssetManager, private val ready: () -> Unit) {
                     float2 d = p - at[i].xy; float side = clamp(d.x / 32 + .5, 0, 1); d.y /= 1.5; float q = dot(d, d);
                     if (q < 24964) { float far = clamp((sqrt(q) / 158 - .55) / .45, 0, 1); lit += mix(float(t.b), float(t.g), side) * tint[i] * at[i].z * pow(1 + q / 2116, -.909) * (1 - far * far * (3 - 2 * far)); }
                 }
+                float n = fract(52.9829189 * fract(dot(floor(p * grain), float2(.06711056, .00583715)))) - .5; float top = max(lit.r, max(lit.g, lit.b)); if (top > 0) lit = max(lit + n / 255 * min(1, top * 500), 0);
                 return half4(half3(min(lit, float3(t.a))), t.a);
             }"""
     }

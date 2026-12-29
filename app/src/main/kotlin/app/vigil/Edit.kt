@@ -18,10 +18,11 @@ import android.widget.TextView
  * Changing the clock while you look at it. There are no boxes and no pages, only words over the scene itself: what's
  * chosen is lit, and everything else waits in the dark. Whatever you touch happens straight away.
  */
-class Edit(context: Context, private val store: Store, private val feel: Feel, private val setup: () -> Unit, private val done: () -> Unit) : FrameLayout(context) {
+class Edit(context: Context, private val store: Store, private val feel: Feel, private val setup: () -> Unit, private val done: () -> Unit, private val lift: (Int) -> Unit) : FrameLayout(context) {
     private val lines = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val tabs = LinearLayout(context).apply { gravity = Gravity.CENTER }
     private val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; addView(lines.apply { gravity = Gravity.BOTTOM }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
+    private lateinit var sheet: View
     private var tab = "Clock"; private var naming = false
     private val lit get() = store.colours.last().let { c -> Color.rgb(lerp(Color.red(c).toFloat(), 255f, .25f).toInt(), lerp(Color.green(c).toFloat(), 255f, .25f).toInt(), lerp(Color.blue(c).toFloat(), 255f, .25f).toInt()) }
 
@@ -31,7 +32,7 @@ class Edit(context: Context, private val store: Store, private val feel: Feel, p
         val both = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(34), 0, dp(6)) }
         both.addView(object : FrameLayout(context) { override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec((this@Edit.height * .42f).toInt().coerceAtLeast(dp(96)), MeasureSpec.AT_MOST)) }.apply { addView(scroll) }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         both.addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true; addView(tabs) }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        under.addView(both); addView(under, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        sheet = under; under.addView(both); addView(under, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         addView(word("Surprise me", false) { surprise() }, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48), Gravity.TOP or Gravity.START).apply { leftMargin = dp(18); topMargin = dp(6) })
         addView(word("Done", true) { done() }.also { finish = it }, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48), Gravity.TOP or Gravity.END).apply { rightMargin = dp(18); topMargin = dp(6) })
         visibility = GONE
@@ -42,6 +43,8 @@ class Edit(context: Context, private val store: Store, private val feel: Feel, p
         visibility = VISIBLE; build(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }; alpha = 0f; animate().alpha(1f).setDuration(260).start()
         lines.translationY = dp(16).toFloat(); lines.animate().translationY(0f).setDuration(420).setInterpolator(DecelerateInterpolator(2.4f)).start()
     }
+    /** Out of the way while something's being moved. */
+    fun hush(on: Boolean) { if (visibility == VISIBLE) animate().alpha(if (on) .10f else 1f).setDuration(if (on) 160 else 320).start() }
     fun shut() { animate().alpha(0f).setDuration(200).withEndAction { visibility = GONE }.start() }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -55,8 +58,9 @@ class Edit(context: Context, private val store: Store, private val feel: Feel, p
     private fun again() { val at = scroll.scrollY; build(); scroll.post { scroll.scrollTo(0, at) } }
 
     private fun build() {
+        val lifts = tab == "Clock" || tab == "Date" || tab == "Battery"; sheet.post { sheet.post { lift(if (lifts) sheet.top + dp(26) else 0) } }
         finish.setTextColor(lit); tabs.removeAllViews(); lines.removeAllViews()
-        val all = listOf("Scene", "Clock", "Battery", "Colour", "Messages", "Alive", "Night", "Looks"); if (tab !in all) tab = "Clock"
+        val all = listOf("Scene", "Clock", "Date", "Battery", "Colour", "Messages", "Alive", "Night", "Looks"); if (tab !in all) tab = "Clock"
         for (t in all) tabs.addView(word(t, t == tab, true) { tab = t; build(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } })
         when (tab) {
             "Scene" -> {
@@ -68,12 +72,23 @@ class Edit(context: Context, private val store: Store, private val feel: Feel, p
                 pick(null, World.entries.map { it to it.label }, store.world) { store.world = it }
             }
             "Clock" -> {
-                some("Also show", listOf("date" to "Date", "alarm" to "Next alarm", "seconds" to "Beating colon"), { k -> when (k) { "date" -> store.date; "alarm" -> store.alarm; else -> store.seconds } }) { k -> when (k) { "date" -> store.date = !store.date; "alarm" -> store.alarm = !store.alarm; else -> store.seconds = !store.seconds } }
+                some("Also show", listOf("alarm" to "Next alarm", "seconds" to "Beating colon"), { k -> if (k == "alarm") store.alarm else store.seconds }) { k -> if (k == "alarm") store.alarm = !store.alarm else store.seconds = !store.seconds }
                 pick("When the minute changes", listOf("roll" to "Roll", "fade" to "Fade", "sink" to "Sink", "dust" to "Turn to dust"), store.turn) { store.turn = it }
                 if (store.style == Style.GLASS.id) pick("Weight", listOf(200 to "Thin", 300 to "Light", 400 to "Regular", 500 to "Bold"), store.weight) { store.weight = it }
                 dial("Size", 50, 170, store.clockSize) { store.clockSize = it }
-                if (store.atX != 0 || store.atY != 0) some("Drag it anywhere", listOf(true to "Back to the middle"), { false }) { store.atX = 0; store.atY = 0 }
+                pick("To protect the screen, everything drifts", listOf("just" to "Just enough", "little" to "A little", "far" to "Further", "all" to "All over"), store.drift) { store.drift = it }
+                if (store.drift != "all" && (store.atX != 0 || store.atY != 0)) some("Drag it anywhere", listOf(true to "Back to the middle"), { false }) { store.atX = 0; store.atY = 0 }
                 pick(null, Style.entries.map { it.id to it.label }, store.style) { store.style = it }
+            }
+            "Date" -> {
+                if (store.date) {
+                    val ink = store.dateInk; inks("Colour", if (ink == 0) 1 else ink, false) { store.dateInk = it }
+                    pick("Lettering", listOf("own" to "Its own", "thin" to "Thin", "regular" to "Regular", "bold" to "Bold", "old" to "Old style"), store.dateFace) { store.dateFace = it }
+                    dial("Size", 60, 300, store.dateSize) { store.dateSize = it }
+                    fun put(at: String) { store.dateX = 0; store.dateY = 0; store.dateAt = at }
+                    pick(if (store.dateX != 0 || store.dateY != 0) "Moved from" else "Drag it, or put it", listOf("under" to "Under the time", "above" to "Above it", "tl" to "Top left", "tr" to "Top right", "bl" to "Bottom left", "br" to "Bottom right"), store.dateAt) { put(it) }
+                }
+                pick(null, listOf<Pair<Dated?, String>>(null to "Off") + Dated.entries.map { it to it.label }, if (store.date) Dated.of(store.dateStyle) else null) { if (it == null) store.date = false else { store.dateStyle = it.id; store.date = true } }
             }
             "Battery" -> {
                 if (store.power != Power.OFF.id) pick("Shown", listOf("always" to "Always", "charging" to "While charging", "low" to "When it's low", "touch" to "When touched"), store.powerWhen) { store.powerWhen = it }
@@ -92,6 +107,7 @@ class Edit(context: Context, private val store: Store, private val feel: Feel, p
                 inks("Names", store.nameInk) { store.nameInk = it }
             }
             "Alive" -> {
+                pick("With nobody there, small movements", listOf("rest" to "Settle and rest", "charging" to "Carry on while charging", "always" to "Always carry on"), store.idle) { store.idle = it }
                 fun on(k: String) = when (k) { "bend" -> store.bend; "meteors" -> store.meteors; "surge" -> store.surge; "wake" -> store.wake; else -> store.haptics }
                 some("Little things", listOf("bend" to "Gravity bends light", "meteors" to "Shooting stars", "surge" to "Light when it's plugged in", "wake" to "Everything notices you", "haptics" to "Haptics"), { on(it) }) { k -> when (k) { "bend" -> store.bend = !store.bend; "meteors" -> store.meteors = !store.meteors; "surge" -> store.surge = !store.surge; "wake" -> store.wake = !store.wake; else -> store.haptics = !store.haptics } }
             }
@@ -144,9 +160,9 @@ class Edit(context: Context, private val store: Store, private val feel: Feel, p
         for (c in all) row.addView(spot(c, on(c)) { tap(c) }, LinearLayout.LayoutParams(dp(44), dp(44))); lines.addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true; addView(row) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
     }
     /** What colour some words are: a rule, or a colour of their own. */
-    private fun inks(label: String, now: Int, set: (Int) -> Unit) {
+    private fun inks(label: String, now: Int, theirs: Boolean = true, set: (Int) -> Unit) {
         val row = LinearLayout(context).apply { gravity = Gravity.CENTER }; row.addView(TextView(context).apply { text = label; textSize = 14f; typeface = resources.getFont(R.font.saira_300); setTextColor(FAINT); setPadding(dp(12), 0, dp(6), 0) })
-        for ((v, t) in listOf(0 to "Match them", 1 to "Match the clock", 2 to "Soft white")) row.addView(word(t, now == v) { set(v); again() })
+        for ((v, t) in listOf(0 to "Match them", 1 to "Match the clock", 2 to "Soft white").drop(if (theirs) 0 else 1)) row.addView(word(t, now == v) { set(v); again() })
         for ((_, c) in Store.CLOCK.dropLast(1)) row.addView(spot(c, now == c) { set(c) }, LinearLayout.LayoutParams(dp(44), dp(44))); lines.addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true; addView(row) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
     }
 

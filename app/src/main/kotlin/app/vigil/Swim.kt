@@ -111,10 +111,24 @@ object Roam {
     private const val ACROSS = 101L; private const val DOWN = 67L
     private fun there(minute: Long, of: Long) = 4 * abs(minute.mod(of) / of.toFloat() - .5f) - 1
     /** From -1 to 1. */
-    fun x(minute: Long) = there(minute, ACROSS)
-    fun y(minute: Long) = there(minute, DOWN)
+    fun x(minute: Long, of: Long = ACROSS) = there(minute, of)
+    fun y(minute: Long, of: Long = DOWN) = there(minute, of)
     /** Which way round to hang a picture that's always brighter on one side. It changes from one day to the next. */
     fun flipped(minute: Long) = (minute / 1440).mod(2L) == 1L
+
+    /** How far everything besides the time goes, across and down. "just" is enough for the thickest line to clear where it was. */
+    fun scene(drift: String, hole: Boolean) = if (drift == "just") 15f to 10f else if (hole) 40f to 18f else 48f to 22f
+
+    /**
+     * Where the time goes. [x] and [y] are where it would be if it kept still, [half], [up] and [down] are how far it
+     * reaches, and it stays inside [wide] and [low]. The further it goes, the longer it takes, so that it never jumps.
+     */
+    fun time(drift: String, minute: Long, x: Float, y: Float, half: Float, up: Float, down: Float, wide: Float, low: Float, hole: Boolean): Pair<Float, Float> {
+        val left = min(half + 12, wide / 2); val right = max(wide - half - 12, wide / 2); val top = min(up + 10, (low + up - down) / 2); val bottom = max(low - down - 6, top)
+        if (drift == "all") return lerp(left, right, x(minute, 607) / 2 + .5f) to lerp(top, bottom, y(minute, 331) / 2 + .5f)
+        if (drift == "far") return (x + 125 * x(minute, 251)).coerceIn(left, right) to (y + 54 * y(minute, 157)).coerceIn(top, bottom)
+        val (a, d) = scene(drift, hole); return (x + a * x(minute)).coerceIn(min(90f, left), max(wide - 90, right)) to (y + d * y(minute)).coerceIn(48f, max(48f, min(low - 50, low - down - 6)))
+    }
 }
 
 /** Where a moth can hold on, as parts of how wide the time is. */
