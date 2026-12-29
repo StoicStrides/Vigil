@@ -16,6 +16,13 @@ public static class Keys {
   public static bool There() { var w = FindWindowW("StoicStrides.Vigil", null); return w != IntPtr.Zero && IsWindowVisible(w); }
   /// Straight to the clock, so that it doesn't matter if something else is in front of it.
   public static void Press(params int[] all) { foreach (var k in all) { PostMessageW(FindWindowW("StoicStrides.Vigil", null), 0x100, (IntPtr)k, IntPtr.Zero); Thread.Sleep(250); } }
+  [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr w, int id);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr w, uint m, IntPtr a, string b);
+  /// Types a name into one of Windows' own windows for choosing a file or a folder, and presses its button.
+  public static bool Choose(string title, bool folder, string name) {
+    IntPtr w = IntPtr.Zero; for (int i = 0; i < 60 && w == IntPtr.Zero; i++) { Thread.Sleep(250); w = FindWindowW("#32770", title); } if (w == IntPtr.Zero) return false; Thread.Sleep(1500);
+    var box = GetDlgItem(w, folder ? 1152 : 1148); if (box == IntPtr.Zero) { PostMessageW(w, 0x10, IntPtr.Zero, IntPtr.Zero); return false; }
+    SendMessageW(box, 0x0C, IntPtr.Zero, name); Thread.Sleep(500); PostMessageW(w, 0x111, (IntPtr)1, IntPtr.Zero); Thread.Sleep(2500); return FindWindowW("#32770", title) == IntPtr.Zero; }
   public static void Close() { PostMessageW(FindWindowW("StoicStrides.Vigil", null), 0x10, IntPtr.Zero, IntPtr.Zero); }
 }
 '@
@@ -68,7 +75,7 @@ Closed
 # Sent from its own page, and backed up to a folder as well.
 $folder = "$PWD\Copies"; New-Item $folder -ItemType Directory -Force | Out-Null; Set-Content "$folder\Theirs.vigil" 'x'
 [IO.File]::AppendAllText($file, "folder=$folder`n")
-$check = Start-Process $exe -ArgumentList '--check', "$PWD\pages.txt", 30 -PassThru; [void](Waits { [Keys]::There() }); Start-Sleep 5
+$check = Start-Process $exe -ArgumentList '--check', "$PWD\pages.txt", 75 -PassThru; [void](Waits { [Keys]::There() }); Start-Sleep 5
 [Keys]::Press($S, $TAB, $TAB, $TAB, $TAB, $TAB, $ENTER, $TAB, $ENTER); Start-Sleep 5
 $sent = "$((New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path)\Vigil set-up.vigil"
 Check (Test-Path $sent) 'the set-up goes to Downloads'
@@ -76,7 +83,15 @@ if (Test-Path $sent) { $o = Get-Content $sent -Raw -Encoding UTF8 | ConvertFrom-
 [Keys]::Press($ESC, $TAB, $TAB, $TAB, $TAB, $TAB, $TAB, $TAB, $TAB, $ENTER); Start-Sleep 3
 Check (Test-Path "$folder\Vigil backup $(Get-Date -Format yyyy-MM-dd).vigil") 'a backup goes to the folder too'
 Check (@(Backups | Where-Object Name -match 'Saved by you').Count -eq 1) 'and one stays with Vigil'
-$check.WaitForExit(40000) | Out-Null; Get-Content pages.txt | Where-Object { $_ -match 'set-up page|scene' }
+[Keys]::Press($ESC, $TAB, $TAB, $TAB, $TAB, $TAB, $TAB, $ENTER)
+Check ([Keys]::Choose('Open a set-up', $false, $there)) 'a set-up can be chosen from its own page'
+Check ((Kept 'scene') -eq 'koi') 'and that asks first as well'; [Keys]::Press($TAB, $ENTER); Start-Sleep 3
+Check ((Kept 'scene') -eq 'gale') 'and then uses it'
+$other = "$PWD\Another place"; New-Item $other -ItemType Directory -Force | Out-Null
+[Keys]::Press($S, $TAB, $TAB, $TAB, $TAB, $TAB, $TAB, $TAB, $TAB, $TAB, $ENTER)
+Check ([Keys]::Choose('Where should backups go as well?', $true, $other)) 'a folder can be chosen'; Start-Sleep 3
+Check ((Kept 'folder') -eq $other -and (Test-Path "$other\Vigil backup $(Get-Date -Format yyyy-MM-dd).vigil")) 'and a backup goes there straight away'
+$check.WaitForExit(90000) | Out-Null; Get-Content pages.txt | Where-Object { $_ -match 'set-up page|scene' }
 "Backups: $((Backups).Name -join ', ')"
 
 Installer '/x' $Msi
