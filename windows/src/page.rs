@@ -109,6 +109,8 @@ pub struct Hands {
     pub dots: f32,
     pub scroll: f32,
     speed: f32,
+    /// How much further a wheel, a touchpad or a key has asked it to go. It glides there instead of jumping.
+    owed: f32,
     /// How many of them scroll, and between which heights those can be seen.
     pub moving: usize,
     pub seen: (f32, f32),
@@ -122,7 +124,7 @@ impl Default for Hands {
     fn default() -> Hands {
         #[rustfmt::skip]
         let h = Hands {
-            hits: vec![], focus: None, left: 0., dots: 1., scroll: 0., speed: 0., moving: usize::MAX, seen: (0., 1e6), held: None, down: (0., 0.), last: (0., 0.), moved: 0, touched: 0.,
+            hits: vec![], focus: None, left: 0., dots: 1., scroll: 0., speed: 0., owed: 0., moving: usize::MAX, seen: (0., 1e6), held: None, down: (0., 0.), last: (0., 0.), moved: 0, touched: 0.,
         };
         h
     }
@@ -141,14 +143,18 @@ impl Hands {
                 self.speed = 0.;
             }
         }
+        let part = if self.owed.abs() < 0.3 { self.owed } else { self.owed * (1. - (-dt * 16.).exp()) };
+        self.scroll += part;
+        self.owed -= part;
         let most = (tall - (self.seen.1 - self.seen.0)).max(0.);
         if self.scroll < 0. || self.scroll > most {
             self.speed = 0.;
+            self.owed = 0.;
         }
         self.scroll = self.scroll.clamp(0., most);
     }
     pub fn drifting(&self) -> bool {
-        self.speed != 0.
+        self.speed != 0. || self.owed != 0.
     }
 
     pub fn find(&self, x: f32, y: f32) -> Option<usize> {
@@ -160,8 +166,9 @@ impl Hands {
         self.touched = now;
         self.focus = None;
         // Touching a page that's still sliding only stops it.
-        self.held = if self.speed.abs() > 60. { None } else { self.find(x, y) };
+        self.held = if self.speed.abs() > 60. || self.owed.abs() > 8. { None } else { self.find(x, y) };
         self.speed = 0.;
+        self.owed = 0.;
         self.down = (x, y);
         self.last = (now, y);
         self.moved = 0;
@@ -210,9 +217,14 @@ impl Hands {
         }
         self.act(i, look)
     }
+    /// Back to the start, with nothing still on its way.
+    pub fn top(&mut self) {
+        (self.scroll, self.speed, self.owed) = (0., 0., 0.);
+    }
     pub fn wheel(&mut self, by: f32, now: f64) {
         self.touched = now;
-        self.scroll += by;
+        // Turning back stops it at once, rather than after it has finished going the other way.
+        self.owed = if self.owed * by < 0. { by } else { self.owed + by };
         self.speed = 0.;
     }
     fn act(&self, i: usize, look: &Look) -> Option<Then> {
@@ -240,9 +252,9 @@ impl Hands {
         }
         let gap = 40f32.min((self.seen.1 - self.seen.0) * 0.15);
         if b[1] < self.seen.0 + gap {
-            self.scroll += b[1] - self.seen.0 - gap;
+            self.owed = b[1] - self.seen.0 - gap;
         } else if b[1] + b[3] > self.seen.1 - gap {
-            self.scroll += b[1] + b[3] - self.seen.1 + gap;
+            self.owed = b[1] + b[3] - self.seen.1 + gap;
         }
     }
     pub fn enter(&mut self, look: &Look, now: f64) -> Option<Then> {

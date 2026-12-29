@@ -143,7 +143,7 @@ impl Panel {
     pub fn to(&mut self, s: Sheet) {
         self.sheet = s;
         self.person = None;
-        self.hands.scroll = 0.;
+        self.hands.top();
         self.hands.focus = None;
     }
     /// Asks whether to use a set-up. Nothing's ever used without asking.
@@ -454,6 +454,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_wheel_glides_instead_of_jumping() {
+        let mut h = Hands { seen: (0., 100.), ..Hands::default() };
+        h.wheel(90., 1.);
+        let (mut was, mut most) = (0f32, 0f32);
+        for _ in 0..60 {
+            h.drift(2000., 1. / 120.);
+            most = most.max(h.scroll - was);
+            assert!(h.scroll >= was);
+            was = h.scroll;
+        }
+        assert!((h.scroll - 90.).abs() < 0.01 && most < 14. && !h.drifting(), "{} {most}", h.scroll);
+        h.wheel(90., 2.);
+        h.wheel(-30., 2.);
+        for _ in 0..60 {
+            h.drift(2000., 1. / 120.);
+        }
+        assert!((h.scroll - 60.).abs() < 0.01, "turning back stops it at once");
     }
 
     #[test]

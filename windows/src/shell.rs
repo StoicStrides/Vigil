@@ -192,6 +192,8 @@ struct Shell {
     still: Option<Rc<Look>>,
     slides: (u32, f32),
     smooth: i32,
+    /// Whether it's allowed the processor's full speed, because somebody's changing something.
+    brisk: bool,
     shown: bool,
     /// Whether it's the app being used on its screen, rather than behind another one.
     front: bool,
@@ -484,6 +486,7 @@ pub fn run(orders: Orders) -> Result<()> {
             still: None,
             slides: (0, 0.),
             smooth: 0,
+            brisk: false,
             shown: false,
             front: true,
             display: true,
@@ -969,14 +972,17 @@ impl Shell {
         self.view.power(charge());
         self.stale |= self.view.look.own().battery != crate::face::Battery::Off;
         self.view.most_frames = room::frames(&Look { frames: 120, ..(*self.view.look).clone() }, self.power);
-        // On battery, Windows may run this as slowly as it likes.
-        let slow = if self.power.battery && self.view.look.ease { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 };
+        self.hurry();
+        self.keep_awake();
+        self.listen();
+    }
+    fn hurry(&self) {
+        // On battery, Windows may run this as slowly as it likes, but not while somebody's changing something.
+        let slow = if self.power.battery && self.view.look.ease && !self.brisk { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 };
         let how = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED, StateMask: slow };
         unsafe {
             let _ = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &how as *const _ as _, size_of_val(&how) as u32);
         }
-        self.keep_awake();
-        self.listen();
     }
 
     // Settings
@@ -1718,6 +1724,8 @@ impl Shell {
             facts
         };
         let dt = (now - self.last).clamp(0., 0.1) as f32;
+        // The first picture after a rest is a small step like any other, so that nothing starts with a lurch.
+        let dt = if self.pace == 0 { dt.min(1. / 60.) } else { dt };
         self.last = now;
         self.stale = false;
         // Fewer pictures than the screen can show, if that's what's wanted. Anything touched gets them all.
@@ -1748,7 +1756,7 @@ impl Shell {
         if !open {
             g.forget();
         }
-        if slides {
+        if open && self.pace >= 120 {
             self.slides = (self.slides.0 + 1, self.slides.1 + dt);
         } else if self.slides.0 > 0 {
             if self.slides.0 > 20 {
@@ -1773,6 +1781,10 @@ impl Shell {
         let busy = self.edit.open && now - self.edit.hands.touched < 2.5 || self.panel.open && now - self.panel.hands.touched < 2.5;
         self.pace = if sliding || busy { 120 } else { pace.fps };
         self.due = now + pace.wait;
+        let brisk = self.pace >= 120;
+        if brisk != std::mem::replace(&mut self.brisk, brisk) {
+            self.hurry();
+        }
         // Nothing moves while another app's in use. The time still changes, but that's all.
         if !self.front && !self.panel.open {
             self.pace = 0;

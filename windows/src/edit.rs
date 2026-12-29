@@ -170,7 +170,7 @@ impl Edit {
     pub fn go(&mut self, tab: usize) {
         self.tab = tab;
         self.fresh = true;
-        self.hands.scroll = 0.;
+        self.hands.top();
         self.hands.focus = None;
     }
     /// Once after anything's been chosen: how far down the clock can be seen, in the screen's own dots, or nothing if it doesn't
