@@ -18,7 +18,7 @@ class Look(s: Store) {
     val nameInk = s.nameInk; val textInk = s.textInk; val textSize = s.textSize / 100f
     val dated = Dated.of(s.dateStyle); val dateAt = s.dateAt; val dateFace = s.dateFace; val dateSize = s.dateSize / 100f; val dateX = s.dateX.toFloat(); val dateY = s.dateY.toFloat(); val dateInk = s.dateInk; val drift = s.drift; val idle = s.idle; val full = s.full.coerceIn(50, 100) / 100f
     val busy = s.busy; val realMoon = s.realMoon
-    val bend = s.bend; val meteors = s.meteors; val surge = s.surge; val wake = s.wake; val daylight = s.daylight
+    val bend = s.bend; val swirl = s.swirl; val meteors = s.meteors; val surge = s.surge; val wake = s.wake; val daylight = s.daylight
     val namesOnly = s.namesOnly; val night = s.night; val nightColour = s.nightColour; val nightLevel = s.nightLevel / 100f; val nightShow = s.nightShow
 }
 
@@ -46,6 +46,8 @@ class Store private constructor(private val prefs: SharedPreferences) {
     var busy by number("busy", 8)
     var realMoon by flag("realMoon", false)
     var bend by flag("bend", true)
+    /** Whether the gas round the black hole keeps turning when nobody's written. */
+    var swirl by flag("swirl", true)
     var meteors by flag("meteors", true)
     var surge by flag("surge", true)
     var wake by flag("wake", true)
@@ -194,7 +196,7 @@ class Store private constructor(private val prefs: SharedPreferences) {
         fun of(c: Context) = one ?: Store(c.applicationContext.getSharedPreferences("vigil", Context.MODE_PRIVATE)).also { one = it }
         private fun c(s: String) = Color.parseColor(s)
         /** Everything that a look remembers. What's private, or about this phone, is left alone. */
-        private val WORN = setOf("scene", "style", "power", "powerWhen", "atX", "atY", "turn", "alarm", "seconds", "nameInk", "textInk", "textSize", "busy", "realMoon", "bend", "meteors", "surge", "wake", "daylight", "pulse", "colours", "moon", "eyeLight", "darkest", "brightest", "breath", "weight", "clockSize", "date", "dateStyle", "dateAt", "dateFace", "dateSize", "dateX", "dateY", "dateInk", "drift", "moving", "speed", "tint")
+        private val WORN = setOf("scene", "style", "power", "powerWhen", "atX", "atY", "turn", "alarm", "seconds", "nameInk", "textInk", "textSize", "busy", "realMoon", "bend", "swirl", "meteors", "surge", "wake", "daylight", "pulse", "colours", "moon", "eyeLight", "darkest", "brightest", "breath", "weight", "clockSize", "date", "dateStyle", "dateAt", "dateFace", "dateSize", "dateX", "dateY", "dateInk", "drift", "moving", "speed", "tint")
         private val NAMES = listOf("First", "Second", "Third")
         /** The scene's own colours come first, then everything else. */
         fun palette(w: World) = w.colours.mapIndexed { i, c -> "${NAMES[i]} of the scene's own" to c } + CLOCK.filter { it.second !in w.colours }

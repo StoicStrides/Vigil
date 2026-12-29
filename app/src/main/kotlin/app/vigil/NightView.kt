@@ -172,7 +172,7 @@ class NightView(context: Context, examples: Boolean = false, private val picture
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); look = Look(store); fill(); store.listen(changed); if (!picture) Inbox.watch(arrived) }
     override fun onDetachedFromWindow() { store.ignore(changed); Inbox.unwatch(arrived); removeCallbacks(again); super.onDetachedFromWindow() }
-    override fun onVisibilityAggregated(visible: Boolean) { super.onVisibilityAggregated(visible); if (visible) { last = 0; pace = -1; if (isAttachedToWindow) sync(); wake() } else removeCallbacks(again) }
+    override fun onVisibilityAggregated(visible: Boolean) { super.onVisibilityAggregated(visible); if (visible) { last = 0; pace = -1; seenAt = SystemClock.uptimeMillis(); if (isAttachedToWindow) sync(); wake() } else removeCallbacks(again) }
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { K = h / TALL; wild.K = K; if (h > 0) { wide = w / K; ones.clear(); started = false; sync() } }
 
     /** Draws as soon as the screen is ready for another picture. */
@@ -381,7 +381,11 @@ class NightView(context: Context, examples: Boolean = false, private val picture
     }
 
     /** Whether the small movements should be going on: while somebody's here, or all the time if you'd rather. */
-    private fun gentle() = look.idle == "always" || look.idle == "charging" && charge?.charging == true || look.moving && (reading != null || ones.any { it.sent == 0 && !it.leaving })
+    private fun gentle() = look.idle == "always" || look.idle == "charging" && charge?.charging == true || look.moving && (reading != null || ones.any { it.sent == 0 && !it.leaving }) || turns()
+    /** The black hole's gas goes on turning by itself on the charger, and for a couple of minutes after a touch when it isn't. */
+    private fun turns() = look.world == World.HOLE && look.swirl && look.moving && (editing || charge?.charging == true || near())
+    private fun near() = SystemClock.uptimeMillis() - max(touched, seenAt) < 120_000
+    private var seenAt = SystemClock.uptimeMillis()
     /** Whether there's anything of that sort to see. */
     private fun small() = look.world == World.GALE || look.world == World.HOLE || look.world == World.GREAT || look.world == World.KOI || cell > .01f && (look.power == Power.LINE && charge?.charging == true || look.power == Power.STARS || look.power == Power.TIDE || look.power == Power.FILL)
     /** Works out how soon to draw again, and lets the screen slow down when there's nothing to draw. */
@@ -394,7 +398,7 @@ class NightView(context: Context, examples: Boolean = false, private val picture
         val still = small() && (gentle() || alive > 0); val going = settling || busy || reading != null || still
         // Moths that have settled only breathe, which doesn't need every frame that the screen has.
         val calm = !settling && reading == null && look.world.habitat == Habitat.MOTH && ones.none { it.swim.flying } && !still
-        val p = if (lively) 120 else if (going) (if (calm) min(look.frames, 30) else if (still && !settling && !busy && reading == null) min(look.frames, 60) else look.frames) else 0
+        val p = if (lively) 120 else if (going) (if (calm) min(look.frames, 30) else if (still && !settling && !busy && reading == null) min(look.frames, if (look.world == World.HOLE && !near()) 30 else 60) else look.frames) else 0
         if (p != pace) { pace = p; if (Build.VERSION.SDK_INT >= 35) requestedFrameRate = if (p == 0) REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE else p.toFloat(); onPace?.invoke(if (editing) 120 else p) }
         removeCallbacks(again); var rest = 60_015 - System.currentTimeMillis() % 60_000
         // One dot at a time.

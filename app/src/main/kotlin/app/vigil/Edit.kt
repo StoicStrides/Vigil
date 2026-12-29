@@ -121,8 +121,8 @@ class Edit(context: Context, private val store: Store, private val feel: Feel, p
             }
             "Alive" -> {
                 pick("With nobody there, small movements", listOf("rest" to "Settle and rest", "charging" to "Carry on while charging", "always" to "Always carry on"), store.idle) { store.idle = it }
-                fun on(k: String) = when (k) { "bend" -> store.bend; "meteors" -> store.meteors; "surge" -> store.surge; "wake" -> store.wake; else -> store.haptics }
-                some("Little things", listOf("bend" to "Gravity bends light", "meteors" to "Shooting stars", "surge" to "Light when it's plugged in", "wake" to "Everything notices you", "haptics" to "Haptics"), { on(it) }) { k -> when (k) { "bend" -> store.bend = !store.bend; "meteors" -> store.meteors = !store.meteors; "surge" -> store.surge = !store.surge; "wake" -> store.wake = !store.wake; else -> store.haptics = !store.haptics } }
+                fun on(k: String) = when (k) { "bend" -> store.bend; "swirl" -> store.swirl; "meteors" -> store.meteors; "surge" -> store.surge; "wake" -> store.wake; else -> store.haptics }
+                some("Little things", listOfNotNull(if (store.world == World.HOLE) "swirl" to "The gas keeps turning" else null, "bend" to "Gravity bends light", "meteors" to "Shooting stars", "surge" to "Light when it's plugged in", "wake" to "Everything notices you", "haptics" to "Haptics"), { on(it) }) { k -> when (k) { "bend" -> store.bend = !store.bend; "swirl" -> store.swirl = !store.swirl; "meteors" -> store.meteors = !store.meteors; "surge" -> store.surge = !store.surge; "wake" -> store.wake = !store.wake; else -> store.haptics = !store.haptics } }
             }
             "Night" -> {
                 if (store.night) {
