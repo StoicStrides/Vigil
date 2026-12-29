@@ -13,9 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Straight after each other; with time in between; without a window (only its drawing); and starting it over and over with nothing being installed.
-        kind: [tight, spaced, windowless, again-and-again]
-        n: [1, 2, 3, 4, 5]
+        # The newly installed program only looks for a window that isn't there, removes a file that isn't there, and ends. Or it isn't run at all, and one of Windows' own is instead.
+        kind: [inert, windows-own]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     name: "${{ matrix.kind }} ${{ matrix.n }}"
     runs-on: windows-11-arm
     timeout-minutes: 8
@@ -30,7 +30,7 @@ jobs:
         run: |
           $exe = "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe"; $gap = if ($env:KIND -eq 'spaced') { 6 } else { 0 }
           function Msi($how, $what) { $p = Start-Process msiexec -ArgumentList $how, "$PWD\$what\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "$(Get-Date -Format HH:mm:ss) $how $what ended with $($p.ExitCode)"; Start-Sleep $gap }
-          function Vigil { if ($env:KIND -eq 'windowless') { New-Item shots -ItemType Directory -Force | Out-Null; Start-Process $exe -ArgumentList '--shots', "$PWD\shots", 1024, 768, '--only', 'deep-clock' -Wait } else { Start-Process $exe -ArgumentList '--check', "$PWD\1.txt", 6 -Wait }; "$(Get-Date -Format HH:mm:ss) Vigil ran"; Start-Sleep $gap }
+          function Vigil { if ($env:KIND -eq 'inert') { Start-Process $exe -ArgumentList '--goodbye' -Wait } else { Start-Process "$env:SystemRoot\System32\whoami.exe" -Wait -WindowStyle Hidden }; "$(Get-Date -Format HH:mm:ss) ran" }
           Msi '/i' 'old'
           if ($env:KIND -eq 'again-and-again') { 1..6 | ForEach-Object { Vigil } } else { Vigil; Msi '/i' 'new'; Vigil; Msi '/x' 'new'; Msi '/i' 'old'; Vigil; Msi '/i' 'new'; Vigil }
           Msi '/x' $(if ($env:KIND -eq 'again-and-again') { 'old' } else { 'new' })
@@ -38,7 +38,7 @@ jobs:
         run: |
           $exe = "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe"; $gap = if ($env:KIND -eq 'spaced') { 6 } else { 0 }
           function Msi($how, $what) { $p = Start-Process msiexec -ArgumentList $how, "$PWD\$what\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "$(Get-Date -Format HH:mm:ss) $how $what ended with $($p.ExitCode)"; Start-Sleep $gap }
-          function Vigil { if ($env:KIND -eq 'windowless') { New-Item shots -ItemType Directory -Force | Out-Null; Start-Process $exe -ArgumentList '--shots', "$PWD\shots", 1024, 768, '--only', 'deep-clock' -Wait } else { Start-Process $exe -ArgumentList '--check', "$PWD\1.txt", 6 -Wait }; "$(Get-Date -Format HH:mm:ss) Vigil ran"; Start-Sleep $gap }
+          function Vigil { if ($env:KIND -eq 'inert') { Start-Process $exe -ArgumentList '--goodbye' -Wait } else { Start-Process "$env:SystemRoot\System32\whoami.exe" -Wait -WindowStyle Hidden }; "$(Get-Date -Format HH:mm:ss) ran" }
           Msi '/i' 'old'
           if ($env:KIND -eq 'again-and-again') { 1..6 | ForEach-Object { Vigil } } else { Vigil; Msi '/i' 'new'; Vigil; Msi '/x' 'new'; Msi '/i' 'old'; Vigil; Msi '/i' 'new'; Vigil }
           Msi '/x' $(if ($env:KIND -eq 'again-and-again') { 'old' } else { 'new' })
