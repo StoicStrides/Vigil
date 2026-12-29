@@ -118,6 +118,8 @@ object Roam {
 }
 
 /** Where a moth can hold on, as parts of how wide the time is. */
+/** Whole turns of everything that sways, so that starting again doesn't show. */
+private const val WHOLE = 628.31853f
 private val PAST = listOf(262f, 122f, 200f)
 private val PERCHES = listOf(-.50f to -.13f, .17f to .19f, .47f to -.16f, -.17f to .17f, -.16f to -.20f, .51f to .14f, .17f to -.19f, -.49f to .19f)
 
@@ -263,14 +265,14 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
     fun gone() = if (wild) false else when (kind) { Kind.JELLY -> y < -kind.down * size - 4; Kind.OWL, Kind.OTHER -> false; else -> if (dir > 0) x > wide + kind.back * size + 4 else x < -kind.back * size - 4 }
 
     fun step(dt: Float, speed: Float, others: List<Swimmer>) {
-        t += dt * lerp(1f, speed, .5f); if (wild) { roam(dt, speed, others); return }
+        t += dt * lerp(1f, speed, .5f); if (wild) { if (t > 6000) t -= WHOLE; if (sway > 6000) sway -= WHOLE; if (beat > 6000) beat -= WHOLE; roam(dt, speed, others); return }
         val inside = when (kind) { Kind.JELLY -> y < TALL - kind.down * size * .55f; Kind.OWL, Kind.OTHER -> true; else -> if (dir > 0) x > kind.front * size * .8f + 12 else x < wide - kind.front * size * .8f - 12 }
         if (inside) hurry = max(0f, hurry - dt * .55f)
         if (kind.habitat == Habitat.WOOD) live(dt, others)
         move(dt * speed)
         // Even the slowest of them comes in briskly, so that you notice.
         if (kind == Kind.JELLY) y -= dt * 42 * hurry else if (!kind.still) x += dir * dt * 58 * hurry
-        if (gone()) { laps++; choose(others); start() }
+        if (gone()) { laps++; if (t > 6000) t %= 100f; choose(others); start() }
     }
 
     /** Turns to face the way it's being sent. */
@@ -290,7 +292,7 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
         eyes(dt)
         if (kind.still) {
             left -= dt; if (left < 0 && hiding == 0f) hiding = .01f
-            if (hiding > 0) { hiding += dt; if (hiding > .8f && left < 0) { laps++; perch(others) }; if (hiding > 2.2f) hiding = 0f }
+            if (hiding > 0) { hiding += dt; if (hiding > .8f && left < 0) { laps++; if (t > 6000) t %= 100f; perch(others) }; if (hiding > 2.2f) hiding = 0f }
             return
         }
         staring -= dt; dash = max(0f, dash - dt)

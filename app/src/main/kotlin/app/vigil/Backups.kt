@@ -67,7 +67,7 @@ object Backups {
     /** Hands the set-up to whichever app you pick, such as Filex. */
     fun send(c: Context, people: Boolean) {
         File(c.cacheDir, "send").apply { mkdirs() }.resolve(NAME).writeText(Store.of(c).kit(people)); val at = Uri.Builder().scheme("content").authority(c.packageName + ".send").appendPath(NAME).build()
-        c.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/octet-stream").putExtra(Intent.EXTRA_STREAM, at).apply { clipData = android.content.ClipData.newRawUri(null, at); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }, null))
+        c.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/octet-stream").putExtra(Intent.EXTRA_STREAM, at).apply { clipData = android.content.ClipData.newRawUri(null, at); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }, null).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(android.content.ComponentName(c, SettingsActivity::class.java))))
     }
     const val NAME = "Vigil set-up${Kit.END}"
 }

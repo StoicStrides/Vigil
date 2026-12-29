@@ -140,9 +140,11 @@ class Store private constructor(private val prefs: SharedPreferences) {
     var folder by text("folder", "")
     fun kit(people: Boolean = true) = Kit.write(prefs.all, "phone", System.currentTimeMillis(), people)
     fun take(p: Kit.Pack, whole: Boolean) {
+        // Noted once at the end instead of for every setting. (Android only holds on to listeners loosely, and this also keeps ours from being thrown away as unused.)
+        prefs.unregisterOnSharedPreferenceChangeListener(noting)
         val new = Kit.merge(prefs.all, p, whole); val e = prefs.edit(); for (k in prefs.all.keys) if (k !in new) e.remove(k)
         for ((k, v) in new) when (v) { is Boolean -> e.putBoolean(k, v); is Int -> e.putInt(k, v); is Long -> e.putLong(k, v); is Float -> e.putFloat(k, v); is String -> e.putString(k, v) }
-        e.apply()
+        e.putLong("changed", System.currentTimeMillis()).apply(); prefs.registerOnSharedPreferenceChangeListener(noting)
     }
 
     fun listen(l: SharedPreferences.OnSharedPreferenceChangeListener) = prefs.registerOnSharedPreferenceChangeListener(l)

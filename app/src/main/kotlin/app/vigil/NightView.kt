@@ -180,6 +180,11 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
     }
 
     /** Asks for the pictures that the moths, the pond and the storm need. */
+    /** Counts from nearly nothing again. A number this size gets coarser as it grows, and after a day or two of the clock being on, everything would move in steps. */
+    private fun rewind() {
+        val by = (now / WHOLE).toInt() * WHOLE; now -= by; surged -= by; nextFlash -= by; for (o in ones) o.struck -= by; for (q in rings) q[2] -= by; for (q in sparks) q[4] -= by
+    }
+
     private fun dress() {
         val sky = ones.filter { it.kind.habitat == Habitat.STORM }.flatMap { o -> listOf(scene(o.kind, o.shot)) + if (o === reading) listOf(scene(o.kind, 2)) else emptyList() }.toSet()
         wild.keep(look.world, ones.map { it.kind }.filter { it.habitat == look.world.habitat }.toSet(), sky + if (visitor >= 0) setOf(VISITOR) else emptySet())
@@ -218,7 +223,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
     private fun soft(v: Float) = unit(v).let { it * it * (3 - 2 * it) }
 
     override fun onDraw(c: Canvas) {
-        val clock = SystemClock.uptimeMillis(); val dt = if (last == 0L) 0f else min(.1f, (clock - last) / 1000f); this.now += if (last == 0L) 0f else min(20f, (clock - last) / 1000f); last = clock; drawn++; sleep = 0
+        val clock = SystemClock.uptimeMillis(); val dt = if (last == 0L) 0f else min(.1f, (clock - last) / 1000f); this.now += if (last == 0L) 0f else min(20f, (clock - last) / 1000f); last = clock; drawn++; sleep = 0; if (this.now > (if (ones.isEmpty() && rings.isEmpty()) 3600f else 14_400f)) rewind()
         if (reading != null && clock - openedAt > 45_000) reading = null
         val want = when (look.pulse) { "always" -> 1f; "off" -> 0f; else -> if (clock - noticed < 20_000) 1f else 0f }
         amp = ease(amp, want, dt, .9f); phase += dt / look.breath * amp
@@ -663,6 +668,8 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
     }
 
     companion object {
+        /** So many whole turns of everything that breathes or sways that nobody can tell when it starts again. */
+        private const val WHOLE = 628.31853f
         const val MOST = 8; private const val SOFT_WHITE = 0xFFDCE3E7.toInt(); private const val FALLING = 0xFFFF3A1E.toInt(); private const val PLANKTON = 0xFF6CF0E4.toInt(); private const val WATER = 0xFFAACDDC.toInt(); private const val DEEP = 0xFF9AB0E0.toInt(); private const val BOLT = 0xFFECF0FF.toInt(); private const val VISITOR = "storm/sky_leviathan_2"
         /** The batteries that sit under the time, and need the date to move down. */
         private val UNDER = setOf(Power.NUMBER, Power.WORDS, Power.LINE, Power.MOON, Power.STARS)
