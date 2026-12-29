@@ -1,0 +1,48 @@
+# Only for finding out why GitHub's ARM64 computers sometimes stop answering while Vigil's being installed. The same small
+# steps on several of them at once, and half never run Vigil at all.
+name: What freezes
+on:
+  push:
+    branches: [windows]
+    paths: [.github/workflows/windows-freeze.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        runs: [vigil, nothing]
+        n: [1, 2, 3, 4, 5, 6]
+    name: "${{ matrix.runs }} ${{ matrix.n }}"
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    defaults: { run: { shell: powershell } }
+    env: { VIGIL: "${{ matrix.runs }}" }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: Vigil-Windows-ARM64, path: old, run-id: 52416772801, github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: Vigil-Windows-ARM64, path: new, run-id: 52444654255, github-token: "${{ github.token }}" }
+      - name: a. How it is before anything
+        run: |
+          $o = Get-CimInstance Win32_OperatingSystem; "$($o.Caption) $($o.Version), up since $($o.LastBootUpTime), $([int]($o.FreePhysicalMemory / 1024)) MB free"
+          powercfg /a; powercfg /requests; powercfg /q SCHEME_CURRENT SUB_SLEEP; powercfg /q SCHEME_CURRENT SUB_VIDEO
+      - name: b. Install the last version
+        run: $p = Start-Process msiexec -ArgumentList '/i', "$PWD\old\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "ended with $($p.ExitCode)"
+      - name: c. Run it for 6 s, or only wait
+        run: if ($env:VIGIL -eq 'vigil') { Start-Process "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe" -ArgumentList '--check', "$PWD\1.txt", 6 -Wait; Get-Content 1.txt } else { Start-Sleep 8 }
+      - name: d. A moment later
+        run: Start-Sleep 10; powercfg /requests
+      - name: e. Install the new one over it
+        run: $p = Start-Process msiexec -ArgumentList '/i', "$PWD\new\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "ended with $($p.ExitCode)"
+      - name: f. Run it for 6 s, or only wait
+        run: if ($env:VIGIL -eq 'vigil') { Start-Process "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe" -ArgumentList '--check', "$PWD\2.txt", 6 -Wait; Get-Content 2.txt } else { Start-Sleep 8 }
+      - name: g. A minute and a half later
+        run: Start-Sleep 90; "still here"
+      - name: h. Take it away
+        run: $p = Start-Process msiexec -ArgumentList '/x', "$PWD\new\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "ended with $($p.ExitCode)"
+      - name: i. What Windows wrote down
+        if: always()
+        run: Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'Power|Kernel|Display|Bug' } | Select-Object -First 40 TimeCreated, ProviderName, Id, @{ n = 'Said'; e = { ($_.Message -split "`n")[0] } } | Format-Table -AutoSize | Out-String -Width 220
