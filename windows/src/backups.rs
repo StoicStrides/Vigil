@@ -222,7 +222,8 @@ mod tests {
         // Everything that happens once somebody's chosen one: it's remembered, it's still right after a restart, and today's
         // copy lands there without touching what else there is.
         let f = Folder::new("chosen");
-        for name in ["Copies", "My files = safe; 50% é 🐋", "a.b "] {
+        // Windows can't have one that ends in a space, but it can have one that starts with it.
+        for name in ["Copies", "My files = safe; 50% é 🐋", " a.b", if cfg!(windows) { "c" } else { "c " }] {
             let there = f.0.join(name);
             fs::create_dir_all(&there).unwrap();
             fs::write(there.join("theirs.txt"), "theirs").unwrap();
