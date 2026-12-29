@@ -792,7 +792,7 @@ impl View {
         let up = big * own.style.fit() * if stacked { 0.72 } else { 0.40 };
         let down = big * own.style.fit() * own.style.foot() + under;
         let low = match world {
-            World::Gale => wild::HORIZON - 5.,
+            World::Gale => 362.,
             World::Clouds => 505.,
             _ => span.1,
         }
