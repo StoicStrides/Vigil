@@ -218,6 +218,29 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_was_chosen_is_where_they_go() {
+        // Everything that happens once somebody's chosen one: it's remembered, it's still right after a restart, and today's
+        // copy lands there without touching what else there is.
+        let f = Folder::new("chosen");
+        for name in ["Copies", "My files = safe; 50% é 🐋", "a.b "] {
+            let there = f.0.join(name);
+            fs::create_dir_all(&there).unwrap();
+            fs::write(there.join("theirs.txt"), "theirs").unwrap();
+            let mut l = Look::default();
+            l.use_folder(&there);
+            let l = Look::load(&l.save());
+            assert_eq!(there, Path::new(&l.folder), "it's the same place after a restart");
+            assert!(outside(Path::new(&l.folder), &kit::write(&l.kit(), "laptop", 7, true), "2026-12-29"));
+            assert_eq!("laptop", read(&there.join("Vigil backup 2026-12-29.vigil")).unwrap().device);
+            assert_eq!(2, fs::read_dir(&there).unwrap().count());
+        }
+        // Where backups go never leaves this laptop.
+        let mut l = Look::default();
+        l.use_folder(&f.0);
+        assert!(!kit::write(&l.kit(), "laptop", 7, true).contains("vigil-test"));
+    }
+
+    #[test]
     fn sending_never_replaces_what_came_from_another_device() {
         let f = Folder::new("send");
         assert_eq!("Vigil set-up.vigil", send(&f.0, &text("laptop")).unwrap().file_name().unwrap());

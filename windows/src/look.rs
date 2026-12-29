@@ -281,7 +281,7 @@ impl Look {
     fn take(&mut self, text: &str) {
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
-            self.put(k.trim(), if matches!(k, "who" | "look") { v } else { v.trim() });
+            self.put(k.trim(), if matches!(k.trim(), "who" | "look" | "folder") { v } else { v.trim() });
         }
         self.brightest = self.brightest.max(self.darkest);
     }
@@ -515,6 +515,10 @@ impl Look {
         }
     }
 
+    /// Backups go here as well from now on.
+    pub fn use_folder(&mut self, f: &std::path::Path) {
+        self.folder = plain(&f.to_string_lossy());
+    }
     /// Whether the two are the same set-up, whatever else has happened since.
     pub fn same(&self, other: &Look) -> bool {
         let mut a = self.clone();

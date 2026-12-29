@@ -106,7 +106,7 @@ jobs:
           - { name: ARM64, on: windows-11-arm }
           - { name: x64, on: windows-latest }
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
       actions: read
@@ -120,6 +120,54 @@ jobs:
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with: { name: "Vigil-Windows-${{ matrix.name }}", path: old, run-id: "${{ env.LAST }}", github-token: "${{ github.token }}" }
-      - shell: powershell
-        timeout-minutes: 10
-        run: windows/ci/install.ps1 -Msi "$PWD\Vigil-Setup-${{ matrix.name }}.msi" -Old "$PWD\old\Vigil-Setup-${{ matrix.name }}.msi" -Setup windows/src/from_phone.vigil
+      # A short step for each part. Every one leaves its log behind, in case the computer stops answering during the next.
+      - name: Install it over the last version
+        if: ${{ !cancelled() }}
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          windows/ci/install.ps1 -Part upgrade -Msi "$PWD\Vigil-Setup-${{ matrix.name }}.msi" -Old "$PWD\old\Vigil-Setup-${{ matrix.name }}.msi" -Setup windows/src/from_phone.vigil *>&1 | Tee-Object -FilePath said-upgrade.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "install-${{ matrix.name }}-upgrade", path: "said-upgrade.txt", if-no-files-found: ignore }
+      - name: Double-click a set-up from the phone
+        if: ${{ !cancelled() }}
+        shell: powershell
+        timeout-minutes: 3
+        run: |
+          windows/ci/install.ps1 -Part open -Msi "$PWD\Vigil-Setup-${{ matrix.name }}.msi" -Old "$PWD\old\Vigil-Setup-${{ matrix.name }}.msi" -Setup windows/src/from_phone.vigil *>&1 | Tee-Object -FilePath said-open.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "install-${{ matrix.name }}-open", path: "said-open.txt", if-no-files-found: ignore }
+      - name: Put one back, and open something that isn't one
+        if: ${{ !cancelled() }}
+        shell: powershell
+        timeout-minutes: 3
+        run: |
+          windows/ci/install.ps1 -Part again -Msi "$PWD\Vigil-Setup-${{ matrix.name }}.msi" -Old "$PWD\old\Vigil-Setup-${{ matrix.name }}.msi" -Setup windows/src/from_phone.vigil *>&1 | Tee-Object -FilePath said-again.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "install-${{ matrix.name }}-again", path: "said-again.txt", if-no-files-found: ignore }
+      - name: Send it, and back it up
+        if: ${{ !cancelled() }}
+        shell: powershell
+        timeout-minutes: 4
+        run: |
+          windows/ci/install.ps1 -Part pages -Msi "$PWD\Vigil-Setup-${{ matrix.name }}.msi" -Old "$PWD\old\Vigil-Setup-${{ matrix.name }}.msi" -Setup windows/src/from_phone.vigil *>&1 | Tee-Object -FilePath said-pages.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "install-${{ matrix.name }}-pages", path: "said-pages.txt", if-no-files-found: ignore }
+      - name: Take it away again
+        if: ${{ !cancelled() }}
+        shell: powershell
+        timeout-minutes: 4
+        run: |
+          windows/ci/install.ps1 -Part away -Msi "$PWD\Vigil-Setup-${{ matrix.name }}.msi" -Old "$PWD\old\Vigil-Setup-${{ matrix.name }}.msi" -Setup windows/src/from_phone.vigil *>&1 | Tee-Object -FilePath said-away.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "install-${{ matrix.name }}-away", path: "said-away.txt", if-no-files-found: ignore }

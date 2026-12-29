@@ -16,6 +16,7 @@ use crate::view::{Ask, Now, View};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Instant;
 use windows::core::*;
 use windows::Devices::Sensors::{LightSensor, LightSensorReadingChangedEventArgs};
@@ -51,7 +52,7 @@ const PICTURE: u32 = WM_APP + 3;
 const LUX: u32 = WM_APP + 4;
 const TRAY: u32 = WM_APP + 5;
 const LEAVE: u32 = WM_APP + 6;
-const SAVED: u32 = WM_APP + 7;
+const ANSWER: u32 = WM_APP + 7;
 /// How this program tells the one that's already running which file was opened.
 const FILE: usize = 0x5649_474C;
 /// How long the pages for changing things stay open if nobody touches them, so that they never wear the screen.
@@ -85,9 +86,20 @@ enum Event {
     Idle,
     /// A set-up has been opened, by double-clicking it.
     Offer(PathBuf),
+    /// Something that was being waited for has happened.
+    Answer,
+    Quit,
+}
+
+/// Whatever could keep somebody waiting is done to one side, so that the clock never stops for it: a slow disk, a folder
+/// that's on another computer, or one of Windows' own windows that's been left open. This is what comes back.
+enum Answer {
+    /// A file or a folder has been chosen, or neither.
+    File(Option<PathBuf>),
+    Folder(Option<PathBuf>),
+    Read(std::result::Result<Pack, String>),
     /// The folder has its copy, or couldn't take it.
     Saved(bool),
-    Quit,
 }
 
 #[derive(Default)]
@@ -155,6 +167,9 @@ struct Shell {
     said: Vec<(String, String)>,
     /// Whoever's writing to the folder, which can be somewhere slow.
     writer: Option<std::thread::JoinHandle<()>>,
+    answers: (Sender<Answer>, Receiver<Answer>),
+    /// One of Windows' own windows is open, for choosing something.
+    choosing: bool,
     looked: f64,
     gpu: Option<Gpu>,
     inbox: Option<Inbox>,
@@ -279,6 +294,7 @@ fn day_of(ms: i64) -> String {
 /// Lets somebody choose a set-up, or a folder. None if they'd rather not.
 fn choose(window: HWND, folder: bool) -> Option<PathBuf> {
     unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let how = d.GetOptions().ok()?;
         d.SetOptions(how | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | if folder { FOS_PICKFOLDERS } else { FOS_FILEMUSTEXIST }).ok()?;
@@ -389,6 +405,8 @@ pub fn run(orders: Orders) -> Result<()> {
             kept: vec![],
             said: vec![],
             writer: None,
+            answers: channel(),
+            choosing: false,
             looked: 0.,
             gpu: None,
             inbox: None,
@@ -437,7 +455,7 @@ pub fn run(orders: Orders) -> Result<()> {
         } else {
             s.open(false)?;
             if let Some(f) = &orders.file {
-                s.offer(f);
+                s.offer(f.clone());
             }
         }
         s.live(orders)
@@ -561,7 +579,7 @@ unsafe extern "system" fn hear(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT
             push(Event::Offer(String::from_utf16_lossy(&name).into()));
             return LRESULT(1);
         }
-        SAVED => push(Event::Saved(a.0 != 0)),
+        ANSWER => push(Event::Answer),
         WM_CLOSE => push(Event::Close),
         WM_ENDSESSION if a.0 != 0 => push(Event::Quit),
         OPEN => push(Event::Open),
@@ -947,15 +965,63 @@ impl Shell {
         self.kept = backups::all(&self.home());
         self.said = self.kept.iter().map(|c| (day_of(c.time), c.why.clone())).collect();
     }
+    /// Does something that may take a while, and hears about it later.
+    fn aside(&self, f: impl FnOnce() -> Answer + Send + 'static) -> std::thread::JoinHandle<()> {
+        let (tell, to) = (self.answers.0.clone(), To(self.window));
+        std::thread::spawn(move || {
+            let _ = tell.send(f());
+            to.say(ANSWER, 0);
+        })
+    }
+    fn choose(&mut self, folder: bool) {
+        if !std::mem::replace(&mut self.choosing, true) {
+            let to = To(self.window);
+            self.aside(move || {
+                // All of it goes to the other thread, rather than only the part that's used.
+                let to = to;
+                let f = choose(to.0, folder);
+                if folder {
+                    Answer::Folder(f)
+                } else {
+                    Answer::File(f)
+                }
+            });
+        }
+    }
+    fn answered(&mut self, a: Answer) {
+        self.stale = true;
+        match a {
+            Answer::File(f) => {
+                self.choosing = false;
+                if let Some(f) = f {
+                    self.offer(f);
+                }
+            }
+            Answer::Folder(f) => {
+                self.choosing = false;
+                if let Some(f) = f {
+                    let mut l = (*self.view.look).clone();
+                    l.use_folder(&f);
+                    self.change(l);
+                    self.save();
+                    self.back_up();
+                }
+            }
+            Answer::Read(r) => self.ask(r),
+            Answer::Saved(ok) => self.panel.say(if ok { "Saved." } else { "Saved in Vigil, but not in your folder. Choose the folder again." }),
+        }
+    }
+
     /// Puts today's copy in the folder that was chosen. It says how that went if [tell].
     fn outside(&mut self, tell: bool) {
         let folder = PathBuf::from(&self.view.look.folder);
-        let (text, to) = (self.text(true), To(self.window));
+        let (text, tell) = (self.text(true), tell.then(|| (self.answers.0.clone(), To(self.window))));
         let day = wall(now_ms()).map(|(t, _)| format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay)).unwrap_or_default();
         self.writer = Some(std::thread::spawn(move || {
             let ok = backups::outside(&folder, &text, &day);
-            if tell {
-                to.say(SAVED, ok as usize);
+            if let Some((tell, to)) = tell {
+                let _ = tell.send(Answer::Saved(ok));
+                to.say(ANSWER, 0);
             }
         }));
     }
@@ -974,9 +1040,11 @@ impl Shell {
             self.outside(true);
         }
     }
-    /// Asks about a set-up that's been opened, whether or not the clock was.
-    fn offer(&mut self, file: &Path) {
-        let r = backups::read(file);
+    /// Reads a set-up that's been opened, whether or not the clock was, and then asks about it.
+    fn offer(&mut self, file: PathBuf) {
+        self.aside(move || Answer::Read(backups::read(&file)));
+    }
+    fn ask(&mut self, r: std::result::Result<Pack, String>) {
         if self.open(false).is_err() {
             return;
         }
@@ -1114,20 +1182,9 @@ impl Shell {
                     self.panel.say("It couldn't be saved in your Downloads. The laptop may be full.");
                 }
             }
-            Do::Open => {
-                if let Some(f) = choose(self.window, false) {
-                    self.offer(&f);
-                }
-            }
+            Do::Open => self.choose(false),
             Do::BackUp => self.back_up(),
-            Do::Folder => {
-                if let Some(f) = choose(self.window, true) {
-                    let mut l = (*self.view.look).clone();
-                    l.folder = f.to_string_lossy().into_owned();
-                    self.change(l);
-                    self.back_up();
-                }
-            }
+            Do::Folder => self.choose(true),
             Do::Use(p, whole) => self.take(&p, whole),
             Do::PutBack(i) => match self.kept.get(i).map(|c| backups::read(&c.file)) {
                 Some(Ok(p)) => self.take(&p, true),
@@ -1336,13 +1393,16 @@ impl Shell {
             Event::Open => {
                 let _ = self.open(false);
             }
+            // Whatever's being chosen comes first, as with any other window.
+            Event::Close if self.choosing => {}
             Event::Close => self.close(),
             Event::Tray => self.menu(),
             Event::Idle => self.idle(),
-            Event::Offer(f) => self.offer(&f),
-            Event::Saved(ok) => {
-                self.panel.say(if ok { "Saved." } else { "Saved in Vigil, but not in your folder. Choose the folder again." });
-                self.stale = true;
+            Event::Offer(f) => self.offer(f),
+            Event::Answer => {
+                while let Ok(a) = self.answers.1.try_recv() {
+                    self.answered(a);
+                }
             }
             Event::Quit => {
                 self.daily();
@@ -1394,6 +1454,9 @@ impl Shell {
     }
 
     fn key(&mut self, k: VIRTUAL_KEY, shift: bool) {
+        if self.choosing {
+            return;
+        }
         let now = self.now();
         if self.alone {
             self.close();
@@ -1648,6 +1711,10 @@ impl Shell {
             let _ = s.RemoveReadingChanged(t);
         }
         unsafe {
+            if self.choosing {
+                // The window for choosing belongs to another thread, which could keep this one waiting. Everything's saved.
+                let _ = TerminateProcess(GetCurrentProcess(), 0);
+            }
             let _ = DestroyWindow(self.window);
         }
         Ok(())
