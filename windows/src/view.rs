@@ -777,14 +777,20 @@ impl View {
         self.roam = Some((dx, dy));
         let span = self.span();
         // How far it reaches up and down, with what's under it.
-        let up = big * own.style.fit() * if own.style == Style::Stacked { 0.72 } else { 0.40 };
-        let under = if own.battery.under() { (big * 0.20).max(26.) } else { 0. } + if look.date && own.date.at == DateAt::Under && own.date.y < 60 { self.date_z() * 4.7 * (own.date.style == Dated::Stacked) as i32 as f32 + self.date_z() * 1.9 * (own.date.style != Dated::Stacked) as i32 as f32 } else { 0. };
-        let down = big * own.style.fit() * own.style.foot() + under;
+        let stacked = own.style == Style::Stacked;
+        let date = Date { style: own.date.style, today: &clock.date, font: None, z: self.date_z() };
+        let under = if own.battery.under() { (big * 0.20).max(26.) } else { 0. } + if look.date && own.date.at == DateAt::Under && own.date.y < 60 { date.tall() + 8. } else { 0. };
         let goal = self.lifted.unwrap_or(span.1).clamp(span.0 + 200., span.1);
         self.floor = ease(self.floor.min(span.1), goal, dt, 7.);
         if (self.floor - goal).abs() < 0.4 {
             self.floor = goal;
         }
+        // Small enough to be seen whole above the words for changing it, for as long as they're there.
+        let reach = own.style.fit() * (if stacked { 0.72 } else { 0.40 } + own.style.foot());
+        let fits = if self.floor < span.1 { ((self.floor - span.0 - 20. - under) / (big * reach)).clamp(0.3, 1.) } else { 1. };
+        let big = big * fits;
+        let up = big * own.style.fit() * if stacked { 0.72 } else { 0.40 };
+        let down = big * own.style.fit() * own.style.foot() + under;
         let low = match world {
             World::Gale => wild::HORIZON - 5.,
             World::Clouds => 505.,
@@ -812,7 +818,7 @@ impl View {
         };
         let rest_x = if all { self.wide / 2. + wx } else { inside(self.wide / 2. + own.x as f32, edge, self.wide - edge, wx, far_x) };
         let y = lerp(home_y, TALL * 0.49, self.high) + own.y as f32;
-        let rest_y = if all { mid + wy } else { inside(y, (span.0 + 62.).min(bottom), bottom, wy, far_y) };
+        let rest_y = if all { mid + wy } else { inside(y, (span.0 + if fits < 1. { up + 8. } else { 62. }).min(bottom), bottom, wy, far_y) };
         self.rest = Some((rest_x, rest_y));
         let cx = lerp(rest_x, self.wide - 92., o);
         let cy = lerp(rest_y, 56., o);

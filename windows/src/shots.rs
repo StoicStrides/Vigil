@@ -238,6 +238,9 @@ pub fn take(folder: &Path, w: u32, h: u32, only: Option<&str>) -> Result<()> {
                 }
                 v.draw(&mut nobody, t, &clock);
                 e.draw(&mut nobody, size, dots, v.k, &v.look, &facts, 0., step as f32);
+                if let Some(y) = e.above() {
+                    v.above(y);
+                }
                 p.draw(&mut nobody, size, dots, v.k, &v.look, &facts, 0., step as f32);
                 continue;
             }
