@@ -1,6 +1,11 @@
 # Installs it the way a person would, over the last version if that's here, double-clicks a set-up, and takes it all away.
 # Each part is a step of its own with its own limit, so that if this computer stops answering, the last one that began says
 # where. Nothing in here waits for ever.
+#
+# GitHub's ARM64 computers sometimes stop altogether in here, so completely that not even a step's own limit ends it. It has
+# only ever happened when Vigil starts drawing within moments of its file being written, on a computer that has no graphics
+# card. Drawing from a copy that had been there for a while, starting it many times with nothing being installed, starting it
+# without drawing, and other programs that draw, never did it. Running that job again is all there is to do.
 param([string]$Part, [string]$Msi, [string]$Old, [string]$Setup)
 $ErrorActionPreference = 'Stop'; $bad = @(); $began = Get-Date
 $exe = "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe"; $home_ = "$env:LOCALAPPDATA\Vigil"; $file = "$home_\settings.txt"; $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
