@@ -291,16 +291,19 @@ fn downloads() -> Option<PathBuf> {
         path
     }
 }
-/// Shows one file in its folder, ready to be dragged somewhere.
-fn show(file: &Path) {
-    unsafe {
+/// Shows one file in its folder, ready to be dragged somewhere. Windows waits for its own file manager to answer, so the
+/// clock doesn't.
+fn show(file: PathBuf) {
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         let _ = AllowSetForegroundWindow(u32::MAX);
         let mut at = std::ptr::null_mut();
         if SHParseDisplayName(&HSTRING::from(file.as_os_str()), None, &mut at, 0, None).is_ok() {
             let _ = SHOpenFolderAndSelectItems(at, None, 0);
             CoTaskMemFree(Some(at as _));
         }
-    }
+        CoUninitialize();
+    });
 }
 
 pub fn run(orders: Orders) -> Result<()> {
@@ -1093,7 +1096,7 @@ impl Shell {
                 if let Some(f) = made {
                     let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     self.panel.say(&format!("It's in your Downloads as \u{201c}{name}\u{201d}. Drag it into Filex, then open it on the other device."));
-                    show(&f);
+                    show(f);
                 } else {
                     self.panel.say("It couldn't be saved in your Downloads. The laptop may be full.");
                 }
