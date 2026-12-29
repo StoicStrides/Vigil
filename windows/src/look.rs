@@ -34,7 +34,7 @@ macro_rules! choice {
         pub enum $name { $($item),+ }
         impl $name {
             pub fn text(self) -> &'static str { match self { $($name::$item => $text),+ } }
-            fn of(t: &str) -> Option<$name> { match t { $($text => Some($name::$item),)+ _ => None } }
+            pub fn of(t: &str) -> Option<$name> { match t { $($text => Some($name::$item),)+ _ => None } }
         }
     };
 }
@@ -124,7 +124,8 @@ impl Default for Own {
     }
 }
 pub const SIZES: (i32, i32) = (50, 170);
-pub const REACH: (i32, i32) = (340, 230);
+/// As far as the phone's can go, on a stage of this size.
+pub const REACH: (i32, i32) = (341, 266);
 
 /// A whole set-up, kept under a name. [from] is the hour that it puts itself on, or -1 if it never does.
 #[derive(Clone, PartialEq, Debug)]
@@ -132,6 +133,31 @@ pub struct Saved {
     pub name: String,
     pub from: i32,
     all: String,
+}
+impl Saved {
+    pub fn of(name: &str, from: i32, l: &Look) -> Saved {
+        let mut l = l.clone();
+        // Only places that mean the same on the phone, so that a look can go there and back unchanged.
+        l.own.values_mut().for_each(|o| (o.x, o.y) = crate::kit::settled(o.x, o.y));
+        let worn = |k: &str| WORN.contains(&k.split(':').next().unwrap_or(k));
+        let all: Vec<String> = l.lines().into_iter().filter(|l| worn(&l.0)).map(|(k, v)| format!("{k}={v}")).collect();
+        Saved { name: plain(name), from, all: all.join(";") }
+    }
+    /// What it is with nothing else set.
+    pub fn look(&self) -> Look {
+        let mut l = Look::default();
+        self.put_on(&mut l);
+        l
+    }
+    fn put_on(&self, l: &mut Look) {
+        let worn = |k: &str| WORN.contains(&k.split(':').next().unwrap_or(k));
+        for line in self.all.split(';') {
+            if let Some((k, v)) = line.split_once('=').filter(|(k, _)| worn(k)) {
+                l.put(k, v);
+            }
+        }
+        l.brightest = l.brightest.max(l.darkest);
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -188,6 +214,12 @@ pub struct Look {
     pub who: BTreeMap<String, Person>,
     pub looks: Vec<Saved>,
     pub wearing: String,
+    /// Whether the phone shows its next alarm. Nothing here does, but it goes back with everything else.
+    pub alarm: Option<bool>,
+    /// When anything that belongs to the set-up was last changed here, in milliseconds since 1970.
+    pub changed: i64,
+    /// Where backups go besides the ones that Vigil keeps for itself, or nothing.
+    pub folder: String,
 }
 
 impl Default for Look {
@@ -198,18 +230,19 @@ impl Default for Look {
             name_ink: Ink::Theirs, text_ink: Ink::Soft, text_size: 100, busy: 8, darkest: 55, brightest: 100, breath: 8, date: false,
             moon: 50, real_moon: false, own_light: true, daylight: true, bend: true, meteors: true, surge: true, wake: true, moving: true, speed: 100, matching: false, frames: 120, names_only: false,
             dim: Dim::Sensor, night_lux: 8, from: 22, until: 7, night_colour: NIGHT[0].1, night_level: 40, night_show: NightShow::Same,
-            screen: 80, awake: Awake::Plugged, ease: true, idle: 0, session: String::new(), who: BTreeMap::new(), looks: vec![], wearing: String::new(),
+            screen: 80, awake: Awake::Plugged, ease: true, idle: 0, session: String::new(), who: BTreeMap::new(), looks: vec![], wearing: String::new(), alarm: None, changed: 0, folder: String::new(),
         }
     }
 }
 
 /// Names come from other apps, so anything that would break up a line is taken out of them.
-fn plain(s: &str) -> String {
+pub fn plain(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
 /// Everything that a look remembers. What's private, or about this laptop, is left alone.
-const WORN: [&str; 26] = [
+const WORN: [&str; 27] = [
+    "alarm",
     "scene", "own", "colours", "when", "turn", "seconds", "nameInk", "textInk", "textSize", "busy", "realMoon", "bend", "meteors", "surge", "wake", "daylight", "pulse", "moon", "ownLight",
     "darkest", "brightest", "breath", "date", "moving", "speed", "matching",
 ];
@@ -312,6 +345,9 @@ impl Look {
             "idle" => self.idle = num(self.idle, 0, 60),
             "session" => self.session = plain(v),
             "wearing" => self.wearing = plain(v),
+            "alarm" => self.alarm = Some(v == "yes"),
+            "changed" => self.changed = v.parse().unwrap_or(0),
+            "folder" => self.folder = plain(v),
             _ if k.starts_with("colours:") => {
                 let all: Vec<u32> = v.split(',').filter_map(hue).collect();
                 if World::of(&k[8..]).is_some() && !all.is_empty() {
@@ -409,6 +445,9 @@ impl Look {
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();
+        for (k, v) in [("alarm", self.alarm.map(yes)), ("changed", (self.changed > 0).then(|| self.changed.to_string())), ("folder", Some(self.folder.clone()).filter(|f| !f.is_empty()))] {
+            out.extend(v.map(|v| (k.to_string(), v)));
+        }
         for (w, c) in &self.colours {
             out.push((format!("colours:{w}"), c.iter().map(|c| format!("{c:06x}")).collect::<Vec<_>>().join(",")));
         }
@@ -431,17 +470,15 @@ impl Look {
 
     /// Keeps the whole set-up under this name, or under one of its own.
     pub fn keep(&mut self, name: Option<&str>) {
-        let worn = |k: &str| WORN.contains(&k.split(':').next().unwrap_or(k));
-        let all: Vec<String> = self.lines().into_iter().filter(|l| worn(&l.0)).map(|(k, v)| format!("{k}={v}")).collect();
         let name = name.map(str::to_string).unwrap_or_else(|| {
             let taken = |n: &String| self.looks.iter().any(|l| l.name == *n);
             let mut all = (1..).flat_map(|i| NAMES.map(|n| if i == 1 { n.to_string() } else { format!("{n} {i}") }));
             all.find(|n| !taken(n)).unwrap_or_default()
         });
-        let all = all.join(";");
+        let new = Saved::of(&name, -1, self);
         match self.looks.iter_mut().find(|l| l.name == name) {
-            Some(l) => l.all = all,
-            None => self.looks.push(Saved { name: name.clone(), from: -1, all }),
+            Some(l) => l.all = new.all,
+            None => self.looks.push(new),
         }
         self.wearing = name;
     }
@@ -452,12 +489,7 @@ impl Look {
         let worn = |k: &str| WORN.contains(&k.split(':').next().unwrap_or(k));
         let rest: String = self.lines().into_iter().filter(|l| !worn(&l.0)).map(|(k, v)| format!("{k}={v}\n")).collect();
         new.take(&rest);
-        for line in l.all.split(';') {
-            if let Some((k, v)) = line.split_once('=').filter(|(k, _)| worn(k)) {
-                new.put(k, v);
-            }
-        }
-        new.brightest = new.brightest.max(new.darkest);
+        l.put_on(&mut new);
         new.wearing = l.name;
         *self = new;
     }
@@ -483,6 +515,13 @@ impl Look {
         }
     }
 
+    /// Whether the two are the same set-up, whatever else has happened since.
+    pub fn same(&self, other: &Look) -> bool {
+        let mut a = self.clone();
+        (a.session, a.wearing, a.changed, a.folder) = (other.session.clone(), other.wearing.clone(), other.changed, other.folder.clone());
+        a == *other
+    }
+
     // People
 
     /// The same person is always the same creature. Somebody new gets whichever is used least. None is for anyone who's
@@ -490,6 +529,12 @@ impl Look {
     pub fn creature(&mut self, key: &str, name: &str) -> Option<Kind> {
         let h = self.world.scene().habitat;
         let key = plain(key);
+        // Somebody that another device knew already, writing to this one for the first time.
+        if !self.who.contains_key(&key) {
+            if let Some(p) = self.who.remove(&crate::kit::waiting(&plain(name))) {
+                self.who.insert(key.clone(), p);
+            }
+        }
         if let Some(p) = self.who.get(&key) {
             if p.hidden {
                 return None;
@@ -620,7 +665,7 @@ mod tests {
     fn each_scene_keeps_its_own_clock() {
         let mut l = Look::default();
         l.set_own(|o| (o.size, o.x, o.style) = (999, -999, Style::Words));
-        assert_eq!((170, -340), (l.own().size, l.own().x));
+        assert_eq!((170, -REACH.0), (l.own().size, l.own().x));
         l.world = World::Deep;
         assert_eq!(Own::default(), l.own());
     }

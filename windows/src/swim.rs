@@ -19,6 +19,10 @@ pub enum Habitat {
 
 impl Habitat {
     pub const ALL: [Habitat; 6] = [Habitat::Sea, Habitat::Space, Habitat::Wood, Habitat::Moth, Habitat::Pond, Habitat::Storm];
+    /// What the phone calls it, in a set-up that goes from one to the other.
+    pub fn id(self) -> &'static str {
+        ["SEA", "SPACE", "WOOD", "MOTH", "POND", "STORM"][self as usize]
+    }
     /// What several of them are called, and one.
     pub fn words(self) -> (&'static str, &'static str) {
         match self {

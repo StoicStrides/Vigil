@@ -1,4 +1,5 @@
 pub mod art;
+pub mod backups;
 pub mod edit;
 pub mod face;
 pub mod geom;
@@ -6,6 +7,8 @@ pub mod geom;
 pub mod gpu;
 #[cfg(windows)]
 pub mod inbox;
+pub mod json;
+pub mod kit;
 pub mod look;
 pub mod mail;
 pub mod page;
