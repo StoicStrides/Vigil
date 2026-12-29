@@ -134,25 +134,11 @@ pub fn pads(c: &mut dyn Paper, at: &Place, wide: f32, t: f32, dx: f32, dy: f32, 
         let (px, py) = push(x, y);
         let n = i as f32;
         let along = x + 8. * (t * 0.043 + n * 2.).sin() + px + dx * (0.35 + 0.1 * (i % 3) as f32);
-        float(
-            pics::pic(&format!("pond/pad{which}")),
-            along,
-            y + 6. * (t * 0.032 + n * 3.).cos() + py + dy * 0.4,
-            r,
-            turn * 57.3 + 6. * (t * 0.037 + n).sin(),
-            pad,
-        );
+        float(pics::pic(&format!("pond/pad{which}")), along, y + 6. * (t * 0.032 + n * 3.).cos() + py + dy * 0.4, r, turn * 57.3 + 6. * (t * 0.037 + n).sin(), pad);
     }
     let (x, y) = (112., 136.);
     let (px, py) = push(x, y);
-    float(
-        pics::pic("pond/lily"),
-        x + 7. * (t * 0.038).sin() + px + dx * 0.45,
-        y + 6. * (t * 0.029).cos() + py + dy * 0.4,
-        44.,
-        11. * (t * 0.025).sin(),
-        flower,
-    );
+    float(pics::pic("pond/lily"), x + 7. * (t * 0.038).sin() + px + dx * 0.45, y + 6. * (t * 0.029).cos() + py + dy * 0.4, 44., 11. * (t * 0.025).sin(), flower);
 }
 
 /// Lights up the clouds from inside, with whatever's in them at [x].

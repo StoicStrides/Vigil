@@ -39,9 +39,7 @@ fn main() {
     }
     writeln!(out, "];").unwrap();
     // Where each part goes, which is a little different for those that were painted again.
-    for (name, path, words) in
-        [("PARTS", "assets/art/parts.txt", 1), ("DIGITS", "assets/clock/digits.txt", 2), ("FACES", "assets/forest/faces.txt", 1)]
-    {
+    for (name, path, words) in [("PARTS", "assets/art/parts.txt", 1), ("DIGITS", "assets/clock/digits.txt", 2), ("FACES", "assets/forest/faces.txt", 1)] {
         let read = |p: std::path::PathBuf| {
             println!("cargo:rerun-if-changed={}", p.display());
             fs::read_to_string(p).unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).map(String::from).collect::<Vec<_>>()

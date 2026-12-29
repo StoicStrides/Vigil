@@ -90,8 +90,7 @@ pub fn outside(folder: &Path, text: &str, day: &str) -> bool {
         return false;
     }
     let there = fs::read_dir(folder).into_iter().flatten().flatten();
-    let mut there: Vec<PathBuf> =
-        there.map(|f| f.path()).filter(|f| f.is_file() && f.file_name().and_then(|n| n.to_str()).is_some_and(ours)).collect();
+    let mut there: Vec<PathBuf> = there.map(|f| f.path()).filter(|f| f.is_file() && f.file_name().and_then(|n| n.to_str()).is_some_and(ours)).collect();
     there.sort();
     for old in there.iter().rev().skip(OUTSIDE) {
         let _ = fs::remove_file(old);
@@ -201,8 +200,7 @@ mod tests {
     #[test]
     fn in_a_folder_only_its_own_files_are_ever_touched() {
         let f = Folder::new("outside");
-        let theirs =
-            ["Vigil backup notes.vigil", "Vigil backup 2020-01-01.txt", "Vigil set-up.vigil", "holiday.jpg", "Vigil backup 2020-1-1111.vigil"];
+        let theirs = ["Vigil backup notes.vigil", "Vigil backup 2020-01-01.txt", "Vigil set-up.vigil", "holiday.jpg", "Vigil backup 2020-1-1111.vigil"];
         theirs.iter().for_each(|n| fs::write(f.0.join(n), "theirs").unwrap());
         for d in 1..=31 {
             assert!(outside(&f.0, &text("laptop"), &format!("2026-01-{d:02}")));

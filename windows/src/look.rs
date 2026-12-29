@@ -1,8 +1,8 @@
 //! Everything that can be changed. It's all kept in one small text file on this computer, and nowhere else.
 
+use crate::geom::{rgb, Rgb};
 use crate::dates::Dated;
 use crate::face::{Battery, Style};
-use crate::geom::{rgb, Rgb};
 use crate::swim::{Habitat, Kind, World};
 use std::collections::BTreeMap;
 
@@ -160,15 +160,7 @@ impl DateOwn {
         let [style, at, face, size, x, y, ink] = p[..] else { return None };
         let n = |t: &str, or: i32, lo: i32, hi: i32| t.parse::<i32>().map_or(or, |n| n.clamp(lo, hi));
         let (r, z) = (DateOwn::REACH, DateOwn::SIZES);
-        Some(DateOwn {
-            style: Dated::of(style),
-            at: DateAt::of(at)?,
-            face: DateFace::of(face)?,
-            size: n(size, 100, z.0, z.1),
-            x: n(x, 0, -r.0, r.0),
-            y: n(y, 0, -r.1, r.1),
-            ink: Ink::of(ink)?,
-        })
+        Some(DateOwn { style: Dated::of(style), at: DateAt::of(at)?, face: DateFace::of(face)?, size: n(size, 100, z.0, z.1), x: n(x, 0, -r.0, r.0), y: n(y, 0, -r.1, r.1), ink: Ink::of(ink)? })
     }
 }
 pub const SIZES: (i32, i32) = (50, 170);
@@ -299,35 +291,9 @@ pub fn plain(s: &str) -> String {
 
 /// Everything that a look remembers. What's private, or about this laptop, is left alone.
 const WORN: [&str; 29] = [
-    "alarm",
-    "drift",
-    "scene",
-    "own",
-    "colours",
-    "when",
-    "turn",
-    "seconds",
-    "nameInk",
-    "textInk",
-    "textSize",
-    "busy",
-    "realMoon",
-    "bend",
-    "swirl",
-    "meteors",
-    "surge",
-    "wake",
-    "daylight",
-    "pulse",
-    "moon",
-    "ownLight",
-    "darkest",
-    "brightest",
-    "breath",
-    "date",
-    "moving",
-    "speed",
-    "matching",
+    "alarm", "drift",
+    "scene", "own", "colours", "when", "turn", "seconds", "nameInk", "textInk", "textSize", "busy", "realMoon", "bend", "swirl", "meteors", "surge", "wake", "daylight", "pulse", "moon", "ownLight",
+    "darkest", "brightest", "breath", "date", "moving", "speed", "matching",
 ];
 const NAMES: [&str; 8] = ["Dusk", "Midnight", "Dawn", "Tide", "Ember", "Hollow", "Drift", "Hush"];
 
@@ -543,11 +509,7 @@ impl Look {
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();
-        for (k, v) in [
-            ("alarm", self.alarm.map(yes)),
-            ("changed", (self.changed > 0).then(|| self.changed.to_string())),
-            ("folder", Some(self.folder.clone()).filter(|f| !f.is_empty())),
-        ] {
+        for (k, v) in [("alarm", self.alarm.map(yes)), ("changed", (self.changed > 0).then(|| self.changed.to_string())), ("folder", Some(self.folder.clone()).filter(|f| !f.is_empty()))] {
             out.extend(v.map(|v| (k.to_string(), v)));
         }
         for (w, c) in &self.colours {
@@ -679,8 +641,7 @@ mod tests {
 
     #[test]
     fn what_was_saved_comes_back() {
-        let mut l =
-            Look { world: World::Hole, pulse: Pulse::Off, darkest: 20, dim: Dim::Hours, frames: 60, idle: 10, names_only: true, ..Look::default() };
+        let mut l = Look { world: World::Hole, pulse: Pulse::Off, darkest: 20, dim: Dim::Hours, frames: 60, idle: 10, names_only: true, ..Look::default() };
         l.set_colours(vec![0xFF0000, 0x00FF00]);
         l.creature("whatsapp|Alex", "Alex = \t\n Smith").unwrap();
         l.creature("bank", "Bank").unwrap();

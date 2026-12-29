@@ -83,94 +83,17 @@ impl World {
     ];
     pub fn scene(self) -> &'static Scene {
         match self {
-            World::Ocean => &Scene {
-                id: "ocean",
-                label: "Ocean",
-                habitat: Habitat::Sea,
-                colours: &[0x9A63FF, 0x3F86FF, 0x2FDFE4],
-                paths: &[452., 372., 96., 532., 236.],
-                clock: (250., 188.),
-            },
-            World::Deep => &Scene {
-                id: "deep",
-                label: "Deep space",
-                habitat: Habitat::Space,
-                colours: &[0xFF9A5C, 0xC66BFF, 0x6F92FF],
-                paths: &[456., 376., 92., 534., 236.],
-                clock: (250., 188.),
-            },
-            World::Orbit => &Scene {
-                id: "orbit",
-                label: "Planetrise",
-                habitat: Habitat::Space,
-                colours: &[0xFFAE5C, 0x4FA8FF],
-                paths: &[372., 84., 300., 204.],
-                clock: (216., 188.),
-            },
-            World::Hole => &Scene {
-                id: "hole",
-                label: "Event horizon",
-                habitat: Habitat::Space,
-                colours: &[0xB185FF, 0xFF6F4A, 0xFFA94F],
-                paths: &[528., 88., 312.],
-                clock: (250., 94.),
-            },
-            World::Moths => &Scene {
-                id: "moths",
-                label: "Moths",
-                habitat: Habitat::Moth,
-                colours: &[0xFF9A4A, 0xFFE9C8, 0xFFD69E],
-                paths: &[312.],
-                clock: (308., 188.),
-            },
-            World::Great => &Scene {
-                id: "great",
-                label: "The great moth",
-                habitat: Habitat::Moth,
-                colours: &[0xB98A6A, 0xE8B7A0, 0xECE0D6],
-                paths: &[312.],
-                clock: (331., 152.),
-            },
-            World::Koi => &Scene {
-                id: "koi",
-                label: "Koi pond",
-                habitat: Habitat::Pond,
-                colours: &[0xFF8E70, 0x7FD8C8, 0xBAD8E8],
-                paths: &[312.],
-                clock: (312., 188.),
-            },
-            World::Marks => &Scene {
-                id: "marks",
-                label: "Black pond",
-                habitat: Habitat::Pond,
-                colours: &[0xFF6A4A, 0xFFD070, 0xE8ECF0],
-                paths: &[312.],
-                clock: (312., 170.),
-            },
-            World::Clouds => &Scene {
-                id: "clouds",
-                label: "Storm",
-                habitat: Habitat::Storm,
-                colours: &[0x8E7BFF, 0x7FE0FF, 0xC4CEFF],
-                paths: &[330.],
-                clock: (290., 188.),
-            },
-            World::Gale => &Scene {
-                id: "gale",
-                label: "Storm at sea",
-                habitat: Habitat::Storm,
-                colours: &[0x6FB6D8, 0xA58CFF, 0xC4CEFF],
-                paths: &[330.],
-                clock: (232., 176.),
-            },
-            World::Forest => &Scene {
-                id: "forest",
-                label: "Forest",
-                habitat: Habitat::Wood,
-                colours: &[0xFFB054, 0x8FD66A, 0xBFD3E6],
-                paths: &[465.],
-                clock: (262., 188.),
-            },
+            World::Ocean => &Scene { id: "ocean", label: "Ocean", habitat: Habitat::Sea, colours: &[0x9A63FF, 0x3F86FF, 0x2FDFE4], paths: &[452., 372., 96., 532., 236.], clock: (250., 188.) },
+            World::Deep => &Scene { id: "deep", label: "Deep space", habitat: Habitat::Space, colours: &[0xFF9A5C, 0xC66BFF, 0x6F92FF], paths: &[456., 376., 92., 534., 236.], clock: (250., 188.) },
+            World::Orbit => &Scene { id: "orbit", label: "Planetrise", habitat: Habitat::Space, colours: &[0xFFAE5C, 0x4FA8FF], paths: &[372., 84., 300., 204.], clock: (216., 188.) },
+            World::Hole => &Scene { id: "hole", label: "Event horizon", habitat: Habitat::Space, colours: &[0xB185FF, 0xFF6F4A, 0xFFA94F], paths: &[528., 88., 312.], clock: (250., 94.) },
+            World::Moths => &Scene { id: "moths", label: "Moths", habitat: Habitat::Moth, colours: &[0xFF9A4A, 0xFFE9C8, 0xFFD69E], paths: &[312.], clock: (308., 188.) },
+            World::Great => &Scene { id: "great", label: "The great moth", habitat: Habitat::Moth, colours: &[0xB98A6A, 0xE8B7A0, 0xECE0D6], paths: &[312.], clock: (331., 152.) },
+            World::Koi => &Scene { id: "koi", label: "Koi pond", habitat: Habitat::Pond, colours: &[0xFF8E70, 0x7FD8C8, 0xBAD8E8], paths: &[312.], clock: (312., 188.) },
+            World::Marks => &Scene { id: "marks", label: "Black pond", habitat: Habitat::Pond, colours: &[0xFF6A4A, 0xFFD070, 0xE8ECF0], paths: &[312.], clock: (312., 170.) },
+            World::Clouds => &Scene { id: "clouds", label: "Storm", habitat: Habitat::Storm, colours: &[0x8E7BFF, 0x7FE0FF, 0xC4CEFF], paths: &[330.], clock: (290., 188.) },
+            World::Gale => &Scene { id: "gale", label: "Storm at sea", habitat: Habitat::Storm, colours: &[0x6FB6D8, 0xA58CFF, 0xC4CEFF], paths: &[330.], clock: (232., 176.) },
+            World::Forest => &Scene { id: "forest", label: "Forest", habitat: Habitat::Wood, colours: &[0xFFB054, 0x8FD66A, 0xBFD3E6], paths: &[465.], clock: (262., 188.) },
         }
     }
     pub fn of(id: &str) -> Option<World> {
@@ -438,8 +361,7 @@ pub mod trees {
 
 /// Where a moth can hold on, as parts of how wide the time is: spread around the edges of the numbers, so that they can
 /// still be read.
-const PERCHES: [(f32, f32); 8] =
-    [(-0.50, -0.13), (0.17, 0.19), (0.47, -0.16), (-0.17, 0.17), (-0.16, -0.20), (0.51, 0.14), (0.17, -0.19), (-0.49, 0.19)];
+const PERCHES: [(f32, f32); 8] = [(-0.50, -0.13), (0.17, 0.19), (0.47, -0.16), (-0.17, 0.17), (-0.16, -0.20), (0.51, 0.14), (0.17, -0.19), (-0.49, 0.19)];
 /// The paths past the black hole when its gravity bends light. They're nearer the middle, because that's not where anything's seen.
 const PAST: [f32; 3] = [384., 216., 310.];
 
@@ -613,9 +535,7 @@ impl Swimmer {
             return;
         }
         let one = [a.eyes];
-        let ways: &[f32] = if self.kind.wood() {
-            &one
-        } else if self.bent {
+        let ways: &[f32] = if self.kind.wood() { &one } else if self.bent {
             &PAST
         } else {
             self.world.scene().paths
@@ -679,8 +599,7 @@ impl Swimmer {
             }
             let near = others.iter().filter(|o| o.id != self.id && (o.x - at).abs() <= 62.);
             let busy: f32 = near.map(|o| if o.kind.behind() == behind { 5000. } else { 1000. }).sum();
-            let cost = busy
-                + share.map_or_else(|| self.luck.next() * 400. + if (at - lately).abs() < 60. { 700. } else { 0. }, |s| (at - s * self.wide).abs());
+            let cost = busy + share.map_or_else(|| self.luck.next() * 400. + if (at - lately).abs() < 60. { 700. } else { 0. }, |s| (at - s * self.wide).abs());
             if cost < best {
                 best = cost;
                 self.x = at;
@@ -1297,12 +1216,7 @@ mod tests {
         }
         for a in &all {
             for b in &all {
-                assert!(
-                    a.id == b.id || a.kind.behind() != b.kind.behind() || (a.x - b.x).abs() > 50.,
-                    "{:?} and {:?} start together",
-                    a.kind,
-                    b.kind
-                );
+                assert!(a.id == b.id || a.kind.behind() != b.kind.behind() || (a.x - b.x).abs() > 50., "{:?} and {:?} start together", a.kind, b.kind);
             }
         }
     }

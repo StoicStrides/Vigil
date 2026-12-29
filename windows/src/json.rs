@@ -246,28 +246,7 @@ mod tests {
 
     #[test]
     fn anything_else_is_turned_away() {
-        for t in [
-            "",
-            " ",
-            "{",
-            "[1,]",
-            "{\"a\"}",
-            "{\"a\":1,}",
-            "{a:1}",
-            "tru",
-            "1 2",
-            "\"a",
-            "\"\\x\"",
-            "\"\n\"",
-            "--1",
-            "+1",
-            "1e",
-            "[1]]",
-            "\"\\u12\"",
-            "\"\\u+123\"",
-            "NaN",
-            "'a'",
-        ] {
+        for t in ["", " ", "{", "[1,]", "{\"a\"}", "{\"a\":1,}", "{a:1}", "tru", "1 2", "\"a", "\"\\x\"", "\"\n\"", "--1", "+1", "1e", "[1]]", "\"\\u12\"", "\"\\u+123\"", "NaN", "'a'"] {
             assert_eq!(None, Json::read(t), "{t}");
         }
         assert_eq!(None, Json::read(&"[".repeat(100_000)), "too deep, but it doesn't fall over");

@@ -124,25 +124,7 @@ impl Charge {
 // The time in words
 
 const ONES: [&str; 20] = [
-    "twelve",
-    "one",
-    "two",
-    "three",
-    "four",
-    "five",
-    "six",
-    "seven",
-    "eight",
-    "nine",
-    "ten",
-    "eleven",
-    "twelve",
-    "thirteen",
-    "fourteen",
-    "fifteen",
-    "sixteen",
-    "seventeen",
-    "eighteen",
+    "twelve", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
     "nineteen",
 ];
 const TENS: [&str; 6] = ["", "", "twenty", "thirty", "forty", "fifty"];
@@ -586,8 +568,7 @@ mod tests {
             for b in Battery::ALL {
                 for level in [0., 0.03, 0.5, 1.] {
                     let mut c = Nothing::default();
-                    let a =
-                        Around { x: 500., y: 312., z: 188., foot: style.foot(), wide: 1000., span: (0., 625.), roam: (1., -1.), t: 9., alive: 1. };
+                    let a = Around { x: 500., y: 312., z: 188., foot: style.foot(), wide: 1000., span: (0., 625.), roam: (1., -1.), t: 9. , alive: 1. };
                     battery(&mut c, &Place::HERE, *b, *style, Charge { level, charging: true, minutes: Some(20), held: false }, &a, Rgb::WHITE);
                     let nothing = matches!(b, Battery::Off | Battery::Fill | Battery::Scene | Battery::Colon);
                     assert_eq!(nothing, c.drawn == 0, "{b:?}");

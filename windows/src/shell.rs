@@ -121,11 +121,7 @@ thread_local! {
 }
 fn push(e: Event) {
     // Only what fingers do is ever waiting for long enough to matter, and that always comes in a message.
-    let when = if matches!(e, Event::Press(..) | Event::Move(..) | Event::Lift(..) | Event::Pinch(_)) {
-        unsafe { GetMessageTime() as u32 }
-    } else {
-        unsafe { GetTickCount() }
-    };
+    let when = if matches!(e, Event::Press(..) | Event::Move(..) | Event::Lift(..) | Event::Pinch(_)) { unsafe { GetMessageTime() as u32 } } else { unsafe { GetTickCount() } };
     POST.with_borrow_mut(|p| p.events.push_back((e, when)));
 }
 /// How long ago that was, in seconds. If this has been busy, a touch may have waited a while to be dealt with, and it still
@@ -261,8 +257,7 @@ fn today(st: &SYSTEMTIME) -> Today {
     // Windows counts from Monday here, and from Sunday in the date itself.
     let first = ask(LOCALE_IFIRSTDAYOFWEEK).parse::<usize>().unwrap_or(0) % 7;
     let monday = (st.wDayOfWeek as usize + 6) % 7;
-    let letters =
-        (0..7).map(|i| ask(LOCALE_SDAYNAME1 + ((first + i) % 7) as u32).chars().next().map_or(String::new(), |c| c.to_uppercase().to_string()));
+    let letters = (0..7).map(|i| ask(LOCALE_SDAYNAME1 + ((first + i) % 7) as u32).chars().next().map_or(String::new(), |c| c.to_uppercase().to_string()));
     let day_first = !ask(LOCALE_SSHORTDATE).trim_start_matches(['y', '/', '-', '.', ' ']).starts_with('M');
     Today {
         day: d,
@@ -367,10 +362,7 @@ fn choose(window: HWND, folder: bool) -> Option<PathBuf> {
         if folder {
             d.SetTitle(w!("Where should backups go as well?")).ok()?;
         } else {
-            let kinds = [
-                COMDLG_FILTERSPEC { pszName: w!("Vigil set-ups"), pszSpec: w!("*.vigil") },
-                COMDLG_FILTERSPEC { pszName: w!("All files"), pszSpec: w!("*.*") },
-            ];
+            let kinds = [COMDLG_FILTERSPEC { pszName: w!("Vigil set-ups"), pszSpec: w!("*.vigil") }, COMDLG_FILTERSPEC { pszName: w!("All files"), pszSpec: w!("*.*") }];
             d.SetFileTypes(&kinds).ok()?;
             d.SetTitle(w!("Open a set-up")).ok()?;
         }
@@ -649,10 +641,7 @@ unsafe extern "system" fn hear(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT
             if d.dwData != FILE || d.cbData > 65_534 || d.lpData.is_null() {
                 return LRESULT(0);
             }
-            let name: Vec<u16> = std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize)
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                .collect();
+            let name: Vec<u16> = std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize).chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
             push(Event::Offer(String::from_utf16_lossy(&name).into()));
             return LRESULT(1);
         }
@@ -723,14 +712,7 @@ fn built_in(m: HMONITOR) -> Option<bool> {
             s.header.id = p.sourceInfo.id;
             if DisplayConfigGetDeviceInfo(&mut s.header) == 0 && s.viewGdiDeviceName == i.szDevice {
                 let t = p.targetInfo.outputTechnology;
-                return Some(
-                    [
-                        DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL,
-                        DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED,
-                        DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS,
-                    ]
-                    .contains(&t),
-                );
+                return Some([DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS].contains(&t));
             }
         }
         None
@@ -989,11 +971,7 @@ impl Shell {
         self.view.most_frames = room::frames(&Look { frames: 120, ..(*self.view.look).clone() }, self.power);
         // On battery, Windows may run this as slowly as it likes.
         let slow = if self.power.battery && self.view.look.ease { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 };
-        let how = PROCESS_POWER_THROTTLING_STATE {
-            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-            StateMask: slow,
-        };
+        let how = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED, StateMask: slow };
         unsafe {
             let _ = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &how as *const _ as _, size_of_val(&how) as u32);
         }
@@ -1266,8 +1244,7 @@ impl Shell {
                 let made = downloads().and_then(|d| backups::send(&d, &self.text(people)));
                 if let Some(f) = made {
                     let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    self.panel
-                        .say(&format!("It's in your Downloads as \u{201c}{name}\u{201d}. Drag it into Filex, then open it on the other device."));
+                    self.panel.say(&format!("It's in your Downloads as \u{201c}{name}\u{201d}. Drag it into Filex, then open it on the other device."));
                     show(f);
                 } else {
                     self.panel.say("It couldn't be saved in your Downloads. The laptop may be full.");
@@ -1889,30 +1866,13 @@ impl Shell {
             format!("graphics {}", g.map_or("none", |g| &g.name)),
             format!("pictures {:.0} MB", g.map_or(0., Gpu::weight)),
             format!("size {} x {}, {} dots to a unit, {} Hz", self.size.0, self.size.1, self.dots, self.hertz),
-            format!(
-                "scene {}, moved {:?}, size {}, being changed {}",
-                self.view.look.world.scene().id,
-                (self.view.look.own().x, self.view.look.own().y),
-                self.view.look.own().size,
-                self.edit.open
-            ),
+            format!("scene {}, moved {:?}, size {}, being changed {}", self.view.look.world.scene().id, (self.view.look.own().x, self.view.look.own().y), self.view.look.own().size, self.edit.open),
             format!("drawn {} in {:.1} s, and now {} times a second", self.drawn, self.now(), self.pace),
             format!("processor {:.2} s", s(used.2) + s(used.3)),
-            format!(
-                "notifications allowed {}, waiting {}, asked {} times, first heard of one after {:.1} s",
-                self.found.allowed,
-                self.found.notes.len(),
-                self.inbox.as_ref().map_or(0, |i| i.found().asked),
-                self.heard.unwrap_or(-1.)
-            ),
+            format!("notifications allowed {}, waiting {}, asked {} times, first heard of one after {:.1} s", self.found.allowed, self.found.notes.len(), self.inbox.as_ref().map_or(0, |i| i.found().asked), self.heard.unwrap_or(-1.)),
             format!("light sensor {}", self.light.is_some()),
             format!("battery {}, saving {}, percent {:?}, shown as {:?}", self.power.battery, self.power.saving, self.power.percent, charge()),
-            format!(
-                "set-up page {}, {} backups, night at {}",
-                if self.panel.open { format!("{:?}", self.panel.sheet()) } else { "closed".into() },
-                backups::all(&self.home()).len(),
-                self.view.look.night_level
-            ),
+            format!("set-up page {}, {} backups, night at {}", if self.panel.open { format!("{:?}", self.panel.sheet()) } else { "closed".into() }, backups::all(&self.home()).len(), self.view.look.night_level),
             format!("in front {}, keeping the screen on {}", self.front, self.awake),
         ];
         let _ = std::fs::write(file, lines.join("\r\n") + "\r\n");
