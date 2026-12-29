@@ -458,7 +458,8 @@ mod tests {
 
     #[test]
     fn a_wheel_glides_instead_of_jumping() {
-        let mut h = Hands { seen: (0., 100.), ..Hands::default() };
+        let mut h = Hands::default();
+        h.seen = (0., 100.);
         h.wheel(90., 1.);
         let (mut was, mut most) = (0f32, 0f32);
         for _ in 0..60 {
