@@ -7,7 +7,6 @@ use crate::pics::{self, Dots, Image};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use windows::core::*;
-use windows_numerics::{Matrix3x2, Vector2};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -18,6 +17,7 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::Threading::WaitForSingleObject;
+use windows_numerics::{Matrix3x2, Vector2};
 
 const CORNERS: usize = 32 * 1024;
 const FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -77,6 +77,8 @@ pub struct Gpu {
     ready: HANDLE,
     target: Option<ID3D11RenderTargetView>,
     picture: Option<ID3D11Texture2D>,
+    /// The scene as it was when the controls began to slide over it.
+    kept: Option<(ID3D11Texture2D, (u32, u32))>,
     size: (u32, u32),
     sheets: Vec<Sheet>,
     /// How many of those are being drawn on, one on top of another.
@@ -136,7 +138,21 @@ fn shader(entry: &str, model: PCSTR) -> Result<ID3DBlob> {
     let code = include_str!("shaders.hlsl");
     let entry = std::ffi::CString::new(entry).unwrap();
     let (mut out, mut wrong) = (None, None);
-    let r = unsafe { D3DCompile(code.as_ptr() as _, code.len(), None, None, None, PCSTR(entry.as_ptr() as _), model, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &mut out, Some(&mut wrong)) };
+    let r = unsafe {
+        D3DCompile(
+            code.as_ptr() as _,
+            code.len(),
+            None,
+            None,
+            None,
+            PCSTR(entry.as_ptr() as _),
+            model,
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,
+            0,
+            &mut out,
+            Some(&mut wrong),
+        )
+    };
     if let Err(e) = r {
         let why = wrong.map(|w: ID3DBlob| String::from_utf8_lossy(bytes(&w)).to_string()).unwrap_or_default();
         return Err(Error::new(e.code(), why));
@@ -168,7 +184,11 @@ fn upload(device: &ID3D11Device, i: &Image) -> Result<Texture> {
         .sizes
         .iter()
         .enumerate()
-        .map(|(n, s)| D3D11_SUBRESOURCE_DATA { pSysMem: s.as_ptr() as _, SysMemPitch: (i.wide >> n).max(1) * i.dots.size() as u32, SysMemSlicePitch: 0 })
+        .map(|(n, s)| D3D11_SUBRESOURCE_DATA {
+            pSysMem: s.as_ptr() as _,
+            SysMemPitch: (i.wide >> n).max(1) * i.dots.size() as u32,
+            SysMemSlicePitch: 0,
+        })
         .collect();
     let (mut t, mut view) = (None, None);
     unsafe {
@@ -325,6 +345,7 @@ impl Gpu {
             ready: HANDLE::default(),
             target: None,
             picture: None,
+            kept: None,
             size: (0, 0),
             sheets: vec![],
             deep: 0,
@@ -357,7 +378,19 @@ impl Gpu {
         let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
         // The second try is for anything too old to know the newest of those.
         for levels in [&levels[..], &levels[1..]] {
-            let r = unsafe { D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, Some(levels), D3D11_SDK_VERSION, Some(&mut d), None, Some(&mut c)) };
+            let r = unsafe {
+                D3D11CreateDevice(
+                    None,
+                    kind,
+                    HMODULE::default(),
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    Some(levels),
+                    D3D11_SDK_VERSION,
+                    Some(&mut d),
+                    None,
+                    Some(&mut c),
+                )
+            };
             if r.is_ok() {
                 break;
             }
@@ -373,7 +406,9 @@ impl Gpu {
             Format: FORMAT,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-            BufferCount: 2,
+            // One more than it needs, and two under way at once, so that a picture that takes a little too long is a
+            // little late instead of missing its turn altogether.
+            BufferCount: 3,
             Scaling: DXGI_SCALING_NONE,
             SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
             AlphaMode: DXGI_ALPHA_MODE_IGNORE,
@@ -384,7 +419,7 @@ impl Gpu {
             let factory: IDXGIFactory2 = self.device.cast::<IDXGIDevice1>()?.GetAdapter()?.GetParent()?;
             let chain: IDXGISwapChain2 = factory.CreateSwapChainForHwnd(&self.device, window, &desc, None, None)?.cast()?;
             factory.MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER)?;
-            chain.SetMaximumFrameLatency(1)?;
+            chain.SetMaximumFrameLatency(2)?;
             self.ready = chain.GetFrameLatencyWaitableObject();
             self.chain = Some(chain);
         }
@@ -468,6 +503,29 @@ impl Gpu {
         unsafe { self.context.ClearRenderTargetView(self.target.as_ref().unwrap(), &[0., 0., 0., 1.]) };
         self.tidy();
         Ok(())
+    }
+
+    /// Remembers everything that's been drawn so far.
+    pub fn keep(&mut self) -> Result<()> {
+        if self.kept.as_ref().is_none_or(|k| k.1 != self.size) {
+            self.kept = Some((self.blank(self.size.0, self.size.1)?, self.size));
+        }
+        let from = unsafe { self.target.as_ref().ok_or_else(Error::empty)?.GetResource()? };
+        unsafe { self.context.CopyResource(&self.kept.as_ref().unwrap().0, &from) };
+        Ok(())
+    }
+    /// Puts back what was remembered, instead of drawing it all again. False if there's nothing of the right size.
+    pub fn recall(&mut self) -> bool {
+        let (Some((t, size)), Some(to)) = (&self.kept, &self.target) else { return false };
+        let Ok(to) = (unsafe { to.GetResource() }) else { return false };
+        if *size == self.size {
+            unsafe { self.context.CopyResource(&to, t) };
+        }
+        *size == self.size
+    }
+    /// It's a whole screen's worth of memory, so it isn't held on to.
+    pub fn forget(&mut self) {
+        self.kept = None;
     }
 
     /// Shows what's been drawn, and keeps it there for this many of the screen's frames. False if nobody can see it.
@@ -721,7 +779,13 @@ impl Gpu {
             let high = px * 1.36;
             let lines = (0..m.lineCount).map(|i| (i as f32 * high, (i + 1) as f32 * high)).collect();
             let k = self.k;
-            let card = Card { id: self.next, w: m.widthIncludingTrailingWhitespace.min(m.layoutWidth) / k, h: m.lineCount as f32 * high / k, base: px * 1.05 / k, lines: m.lineCount };
+            let card = Card {
+                id: self.next,
+                w: m.widthIncludingTrailingWhitespace.min(m.layoutWidth) / k,
+                h: m.lineCount as f32 * high / k,
+                base: px * 1.05 / k,
+                lines: m.lineCount,
+            };
             Ok(Written { layout, card, lines, texture: None, used: self.frame, line: None })
         }
     }
@@ -757,7 +821,7 @@ impl Gpu {
                 self.pen.DrawGeometry(&shape, &white, *line, None);
                 self.pen.SetTransform(&Matrix3x2::identity());
             } else {
-            self.pen.DrawTextLayout(at, &c.layout, &white, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                self.pen.DrawTextLayout(at, &c.layout, &white, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
             }
             let r = self.pen.EndDraw(None, None);
             self.pen.SetTarget(None);
@@ -873,7 +937,13 @@ impl Paper for Gpu {
         }
         // One dot of the screen, as a part of how tall the picture is.
         let dot = 1. / (to[3] * at.c.hypot(at.d)).abs().max(1.);
-        let n = Numbers { rows: [[c.0, c.1, c.2, 0.], [white.0, white.1, white.2, 0.], [0.; 4]], ink: [0., 0., 0., alpha], shape: [dot, 0., 0., 0.], lamp: [t, 0., 0., 0.], ..Default::default() };
+        let n = Numbers {
+            rows: [[c.0, c.1, c.2, 0.], [white.0, white.1, white.2, 0.], [0.; 4]],
+            ink: [0., 0., 0., alpha],
+            shape: [dot, 0., 0., 0.],
+            lamp: [t, 0., 0., 0.],
+            ..Default::default()
+        };
         self.square(at, to, [0., 0., 1., 1.], HOLE, Some(&glow), &n);
     }
     fn oval(&mut self, at: &Place, x: f32, y: f32, rx: f32, ry: f32, c: Rgb, alpha: f32) {
@@ -891,7 +961,8 @@ impl Paper for Gpu {
     fn crescent(&mut self, at: &Place, x: f32, y: f32, size: f32, off: (f32, f32), r: f32, c: Rgb, alpha: f32) {
         let k = at.a.hypot(at.b);
         let w = size + 1.5 / k;
-        let n = Numbers { ink: inked(c, alpha), shape: [size, size, 0., 0.], screen: [0., 0., 0., k], lamp: [off.0, off.1, r, 2.], ..Default::default() };
+        let n =
+            Numbers { ink: inked(c, alpha), shape: [size, size, 0., 0.], screen: [0., 0., 0., k], lamp: [off.0, off.1, r, 2.], ..Default::default() };
         self.square(&at.shift(x, y), [-w, -w, w * 2., w * 2.], [0.; 4], PLAIN, None, &n);
     }
     fn fade(&mut self, at: &Place, to: [f32; 4], c: Rgb, top: f32, low: f32) {

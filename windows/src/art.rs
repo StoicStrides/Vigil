@@ -272,7 +272,10 @@ impl Art {
 
     /// [plain] keeps the picture's own colours, and [glass] turns it into the clock's.
     #[allow(clippy::too_many_arguments)]
-    pub fn scenery(&self, c: &mut dyn Paper, at: &Place, world: World, wide: f32, t: f32, dx: f32, dy: f32, level: f32, alpha: f32, flipped: bool, cities: f32, plain: &Tint, glass: &Tint) {
+    pub fn scenery(
+        &self, c: &mut dyn Paper, at: &Place, world: World, wide: f32, t: f32, dx: f32, dy: f32, level: f32, alpha: f32, flipped: bool, cities: f32,
+        plain: &Tint, glass: &Tint,
+    ) {
         if alpha < 0.002 {
             return;
         }
@@ -369,10 +372,7 @@ fn bend(kind: Kind, part: &str, x: f32, y: f32, t: f32) -> [f32; 2] {
             let k = jet(t);
             if part == "arms" {
                 let v = unit((-24. - x) / 178.);
-                [
-                    -24. + (x + 24.) * (1. + 0.07 * k),
-                    y * (1. - 0.4 * k * unit(v * 3.)) + (t * 1.05 - v * 5.2).sin() * v * 11. * (1. - 0.6 * k),
-                ]
+                [-24. + (x + 24.) * (1. + 0.07 * k), y * (1. - 0.4 * k * unit(v * 3.)) + (t * 1.05 - v * 5.2).sin() * v * 11. * (1. - 0.6 * k)]
             } else {
                 let mut ny = y * (1. - 0.13 * k * unit((x + 4.) / 30.));
                 if x > 54. && y.abs() > 13. {

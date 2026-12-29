@@ -8,8 +8,8 @@ use crate::look::{DateAt, Dim, Drift, Ink, Look, NightShow, Pulse, Turn};
 use crate::mail::{samples, Mail};
 use crate::page::{Asked, Facts, Sheet};
 use crate::panel::Panel;
-use crate::swim::{Habitat, World};
 use crate::shell;
+use crate::swim::{Habitat, World};
 use crate::view::{Now, View};
 use std::path::Path;
 use windows::core::Result;
@@ -82,7 +82,9 @@ fn list(only: Option<&str>) -> Vec<Shot> {
     }
     for (i, b) in Battery::ALL.iter().enumerate() {
         let style = [Style::Glass, Style::Stacked, Style::Orbits, Style::Serif][i % 4];
-        add(format!("battery-{}", b.id()), World::Deep, 1, &|s| s.look.set_own(|o| (o.battery, o.style) = (*b, if *b == Battery::Colon { Style::Glass } else { style })));
+        add(format!("battery-{}", b.id()), World::Deep, 1, &|s| {
+            s.look.set_own(|o| (o.battery, o.style) = (*b, if *b == Battery::Colon { Style::Glass } else { style }))
+        });
     }
     for (turn, id) in [(Turn::Roll, "roll"), (Turn::Fade, "fade"), (Turn::Sink, "sink"), (Turn::Dust, "dust")] {
         for style in [Style::Glass, Style::Serif] {
@@ -95,7 +97,17 @@ fn list(only: Option<&str>) -> Vec<Shot> {
     }
     for (i, d) in Dated::ALL.iter().enumerate() {
         let w = [World::Ocean, World::Koi, World::Orbit, World::Hole, World::Moths, World::Clouds, World::Great, World::Deep, World::Forest][i];
-        let at = [DateAt::Under, DateAt::LowRight, DateAt::TopLeft, DateAt::Under, DateAt::Above, DateAt::TopRight, DateAt::Under, DateAt::LowLeft, DateAt::Above][i];
+        let at = [
+            DateAt::Under,
+            DateAt::LowRight,
+            DateAt::TopLeft,
+            DateAt::Under,
+            DateAt::Above,
+            DateAt::TopRight,
+            DateAt::Under,
+            DateAt::LowLeft,
+            DateAt::Above,
+        ][i];
         add(format!("date-{}", d.id()), w, 1, &|s| {
             s.look.date = true;
             s.look.drift = [Drift::Just, Drift::Little, Drift::Far, Drift::All][i % 4];
@@ -123,11 +135,19 @@ fn list(only: Option<&str>) -> Vec<Shot> {
     add("setup-lower".into(), World::Koi, 3, &|s| s.panel = Some(700.));
     add("setup-asked".into(), World::Koi, 3, &|s| {
         s.panel = Some(0.);
-        s.page = Some(|p: &mut Panel| p.ask(Asked { pack: crate::kit::read(include_str!("from_phone.vigil")).unwrap(), when: "today at 23:40".into(), older: true }));
+        s.page = Some(|p: &mut Panel| {
+            p.ask(Asked { pack: crate::kit::read(include_str!("from_phone.vigil")).unwrap(), when: "today at 23:40".into(), older: true })
+        });
     });
     add("setup-laptop".into(), World::Hole, 3, &|s| {
         s.panel = Some(0.);
-        s.page = Some(|p: &mut Panel| p.ask(Asked { pack: crate::kit::read(&crate::kit::write(&Look::default().kit(), "laptop", 1, true)).unwrap(), when: "yesterday at 09:12".into(), older: false }));
+        s.page = Some(|p: &mut Panel| {
+            p.ask(Asked {
+                pack: crate::kit::read(&crate::kit::write(&Look::default().kit(), "laptop", 1, true)).unwrap(),
+                when: "yesterday at 09:12".into(),
+                older: false,
+            })
+        });
     });
     add("setup-send".into(), World::Ocean, 3, &|s| {
         s.panel = Some(0.);
@@ -186,7 +206,16 @@ pub fn take(folder: &Path, w: u32, h: u32, only: Option<&str>) -> Result<()> {
         }
         v.resize(p.room(w as f32, dots), h as f32);
         g.gain = v.look.screen as f32 / 100.;
-        let facts = Facts { lux: Some(140.), version: env!("VIGIL_VERSION").into(), kept: vec![("today at 21:15".into(), "Every day".into()), ("yesterday at 08:02".into(), "Before a new set-up".into()), ("26 December 2026 at 19:40".into(), "Saved by you".into())], ..Facts::default() };
+        let facts = Facts {
+            lux: Some(140.),
+            version: env!("VIGIL_VERSION").into(),
+            kept: vec![
+                ("today at 21:15".into(), "Every day".into()),
+                ("yesterday at 08:02".into(), "Before a new set-up".into()),
+                ("26 December 2026 at 19:40".into(), "Saved by you".into()),
+            ],
+            ..Facts::default()
+        };
         let (hour, past) = s.clock;
         let day = shell::clock(true).date.as_ref().clone();
         let now = |past| Now { minute: s.minute, hour, past, day: true, date: std::rc::Rc::new(day.clone()) };
@@ -297,7 +326,12 @@ pub fn wear(folder: &Path) -> Result<()> {
         let average = all.iter().sum::<f32>() / all.len() as f32;
         all.sort_by(f32::total_cmp);
         let (hot, top) = (all[all.len() - 1], all[all.len() - all.len() / 1000]);
-        lines.push(format!("{:8} {:8} {:8} hottest spot {hot:.3}  top 0.1% {top:.3}  average {average:.4}", world.scene().id, style.id(), battery.id()));
+        lines.push(format!(
+            "{:8} {:8} {:8} hottest spot {hot:.3}  top 0.1% {top:.3}  average {average:.4}",
+            world.scene().id,
+            style.id(),
+            battery.id()
+        ));
         std::fs::write(folder.join("wear.txt"), lines.join("\r\n") + "\r\n").ok();
     }
     Ok(())

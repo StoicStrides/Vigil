@@ -812,7 +812,8 @@ impl View {
         // How far it reaches up and down, with what's under it.
         let stacked = own.style == Style::Stacked;
         let date = Date { style: own.date.style, today: &clock.date, font: None, z: self.date_z() };
-        let under = if own.battery.under() { (big * 0.20).max(26.) } else { 0. } + if look.date && own.date.at == DateAt::Under && own.date.y < 60 { date.tall() + 8. } else { 0. };
+        let under = if own.battery.under() { (big * 0.20).max(26.) } else { 0. }
+            + if look.date && own.date.at == DateAt::Under && own.date.y < 60 { date.tall() + 8. } else { 0. };
         let goal = self.lifted.unwrap_or(span.1).clamp(span.0 + 200., span.1);
         self.floor = ease(self.floor.min(span.1), goal, dt, 7.);
         if (self.floor - goal).abs() < 0.4 {
@@ -963,7 +964,17 @@ impl View {
         self.show(&mut d, (bright + 0.35 * flare).min(1.), fill, true, clock);
         if let Some(charge) = self.charge.filter(|_| self.cell > 0.01 && open < 1.) {
             let b = if own.battery == Battery::Colon && !own.style.dots() { Battery::Line } else { own.battery };
-            let a = Around { x: cx, y: cy, z: size * own.style.fit(), foot: own.style.foot(), wide, span, roam: (dx / rx.max(1.), dy / ry), t: self.flow, alive: self.alive };
+            let a = Around {
+                x: cx,
+                y: cy,
+                z: size * own.style.fit(),
+                foot: own.style.foot(),
+                wide,
+                span,
+                roam: (dx / rx.max(1.), dy / ry),
+                t: self.flow,
+                alive: self.alive,
+            };
             let colour = hue.times(bright.min(1.) * self.cell * (1. - open));
             face::battery(d.c, &at, b, own.style, Charge { level: full, ..charge }, &a, colour);
         }
@@ -1013,7 +1024,17 @@ impl View {
             Rest::Charging => self.charge.is_some_and(|c| c.charging),
             Rest::Always => true,
         };
-        rest || l.moving && (self.reading.is_some() || self.ones.iter().any(One::here))
+        rest || l.moving && (self.reading.is_some() || self.ones.iter().any(One::here)) || self.turns()
+    }
+    /// The black hole's gas goes on turning by itself while it's plugged in, and for a couple of minutes after a touch when
+    /// it isn't.
+    fn turns(&self) -> bool {
+        let l = &self.look;
+        l.world == World::Hole && l.swirl && l.moving && (self.editing || self.near() || self.charge.is_none_or(|c| c.charging))
+    }
+    /// Whether somebody's been here lately.
+    fn near(&self) -> bool {
+        self.last.unwrap_or(0.) - self.touched < 120.
     }
     /// Whether there's anything of that sort to see.
     fn small(&self) -> bool {
@@ -1065,7 +1086,8 @@ impl View {
         };
         // Moths that have settled only breathe, which doesn't need every frame that the screen has.
         let still = self.small() && (self.gentle() || self.alive > 0.);
-        let calm = !still && !settling && self.reading.is_none() && world.scene().habitat == Habitat::Moth && !self.ones.iter().any(|o| o.swim.flying);
+        let calm =
+            !still && !settling && self.reading.is_none() && world.scene().habitat == Habitat::Moth && !self.ones.iter().any(|o| o.swim.flying);
         let most = l.frames.min(self.most_frames);
         let fps = if lively {
             120
@@ -1073,7 +1095,7 @@ impl View {
             if calm && self.menu == 0. {
                 most.min(30)
             } else if still && !(settling || busy || self.reading.is_some() || self.menu > 0.) {
-                most.min(60)
+                most.min(if world == World::Hole && !self.near() { 30 } else { 60 })
             } else {
                 most
             }
@@ -2289,7 +2311,9 @@ impl Drawing<'_> {
         let edge = o.half + if self.lens { 48. } else { 14. };
         let x = match o.lane {
             _ if wood => o.x,
-            Some(lane) if habitat == Habitat::Storm => (lane + o.side * 0.3 / o.sharing.max(3) as f32 * 3. / 2. + self.dx * 0.12).clamp(edge, (self.wide - edge).max(edge)),
+            Some(lane) if habitat == Habitat::Storm => {
+                (lane + o.side * 0.3 / o.sharing.max(3) as f32 * 3. / 2. + self.dx * 0.12).clamp(edge, (self.wide - edge).max(edge))
+            }
             _ => o.x.clamp(edge, (self.wide - edge).max(edge)),
         };
         let quick = (self.dt * 2.2).min(1.);
@@ -2465,6 +2489,7 @@ mod tests {
     fn with_only_the_clock_on_it_draws_once_a_minute() {
         for world in World::ALL {
             let mut t = Test::new(world, 0);
+            t.change(|l| l.swirl = false);
             t.run(60.);
             assert_eq!(0, t.pace.fps, "{world:?} never rests");
             let n = t.run(600.);
@@ -2643,7 +2668,10 @@ mod tests {
                 let mut t = Test::new(world, 0);
                 t.change(|l| {
                     (l.drift, l.date) = (drift, true);
-                    l.set_own(|o| (o.style, o.battery, o.date.style, o.date.at) = (Style::ALL[i * 3], Battery::Line, Dated::ALL[i * 2], [DateAt::Under, DateAt::LowRight][i % 2]));
+                    l.set_own(|o| {
+                        (o.style, o.battery, o.date.style, o.date.at) =
+                            (Style::ALL[i * 3], Battery::Line, Dated::ALL[i * 2], [DateAt::Under, DateAt::LowRight][i % 2])
+                    });
                 });
                 t.run(20.);
                 let (mut seen, mut was) = ([(1e6f32, -1e6f32); 2], t.v.rest.unwrap());
@@ -2729,16 +2757,44 @@ mod tests {
             let mut t = Test::new(world, 0);
             t.v.power(Some(Charge { level: 0.6, charging: true, minutes: None, held: false }));
             t.change(|l| l.set_own(|o| o.battery = Battery::Line));
+            t.change(|l| l.swirl = false);
             t.run(40.);
             assert_eq!((0., 0), (t.v.alive, t.v.pace(t.now, 0., false, &clock(t.now)).fps), "{world:?} rests");
             let was = t.v.flow;
             t.change(|l| l.rest = Rest::Charging);
             t.run(20.);
-            assert!(t.v.alive == 1. && t.v.flow != was && t.v.pace(t.now, 0., false, &clock(t.now)).fps == 60, "{world:?} carries on");
+            assert!(
+                t.v.alive == 1. && t.v.flow != was && t.v.pace(t.now, 0., false, &clock(t.now)).fps == if world == World::Hole { 30 } else { 60 },
+                "{world:?} carries on"
+            );
             t.v.power(Some(Charge { level: 0.6, charging: false, minutes: None, held: false }));
             t.run(20.);
             assert_eq!(0., t.v.alive, "{world:?} settles when it's unplugged");
         }
+    }
+
+    #[test]
+    fn the_gas_keeps_turning_with_nobody_there() {
+        let mut t = Test::new(World::Hole, 0);
+        t.v.power(Some(Charge { level: 0.8, charging: true, minutes: None, held: true }));
+        t.run(600.);
+        let was = t.v.place;
+        t.run(10.);
+        assert!(
+            (t.v.place - was - 10.).abs() < 0.2 && t.pace.fps == 30,
+            "it turns all day while it's plugged in, {} {}",
+            t.v.place - was,
+            t.pace.fps
+        );
+        t.v.power(Some(Charge { level: 0.8, charging: false, minutes: None, held: false }));
+        t.run(200.);
+        assert_eq!((0., 0), (t.v.alive, t.pace.fps), "on the battery it settles");
+        t.v.touched = t.now;
+        t.run(20.);
+        assert_eq!(1., t.v.alive, "and a touch starts it again");
+        t.change(|l| l.swirl = false);
+        t.run(20.);
+        assert_eq!(0., t.v.alive);
     }
 
     #[test]
@@ -3115,7 +3171,16 @@ mod tests {
 
     #[test]
     fn names_in_a_storm_never_run_into_each_other() {
-        let long = ["Alex", "Family group", "Christopher Montgomery-Featherstonehaugh", "Neighbourhood Watch Committee", "Mum", "Supercalifragilistic", "Book club", "Dr Oluwaseun Adeyemi-Clarke"];
+        let long = [
+            "Alex",
+            "Family group",
+            "Christopher Montgomery-Featherstonehaugh",
+            "Neighbourhood Watch Committee",
+            "Mum",
+            "Supercalifragilistic",
+            "Book club",
+            "Dr Oluwaseun Adeyemi-Clarke",
+        ];
         for world in [World::Clouds, World::Gale] {
             for (w, h) in [(2880., 1800.), (1800., 2880.), (1920., 1080.)] {
                 for people in [2, 3, 6, 8] {
@@ -3123,7 +3188,8 @@ mod tests {
                         let mut t = Test::new(world, 0);
                         t.v.resize(w, h);
                         t.change(|l| l.text_size = text_size);
-                        let mail = |n: usize| Mail { key: format!("k{n}"), name: long[n].into(), lines: vec!["x".into()], ids: vec![], time: n as i64 };
+                        let mail =
+                            |n: usize| Mail { key: format!("k{n}"), name: long[n].into(), lines: vec!["x".into()], ids: vec![], time: n as i64 };
                         t.v.set_mail((0..people).map(mail).collect());
                         for _ in 0..12 {
                             t.run(5.);
@@ -3132,10 +3198,20 @@ mod tests {
                             for (i, a) in v.ones.iter().enumerate() {
                                 let x = a.tag_x.unwrap();
                                 assert!(x - a.half > 0. && x + a.half < v.wide, "{} is off the side", a.name);
-                                assert!(a.name.chars().count() > 3 || a.name.len() == a.mail.name.len(), "{} is all that's left of {}", a.name, a.mail.name);
+                                assert!(
+                                    a.name.chars().count() > 3 || a.name.len() == a.mail.name.len(),
+                                    "{} is all that's left of {}",
+                                    a.name,
+                                    a.mail.name
+                                );
                                 for b in &v.ones[i + 1..] {
                                     let apart = (x - b.tag_x.unwrap()).abs() - a.half - b.half;
-                                    assert!(apart > 6. || (a.tag_y - b.tag_y).abs() > a.point.max(b.point) * 0.9, "{} and {} are {apart:.0} apart, {world:?} {w} x {h}", a.name, b.name);
+                                    assert!(
+                                        apart > 6. || (a.tag_y - b.tag_y).abs() > a.point.max(b.point) * 0.9,
+                                        "{} and {} are {apart:.0} apart, {world:?} {w} x {h}",
+                                        a.name,
+                                        b.name
+                                    );
                                 }
                             }
                         }

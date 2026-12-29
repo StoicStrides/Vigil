@@ -59,8 +59,26 @@ pub fn before(y: i32) -> [i32; 12] {
 
 pub fn nth(d: i32) -> String {
     const ONES: [&str; 20] = [
-        "", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth",
-        "seventeenth", "eighteenth", "nineteenth",
+        "",
+        "first",
+        "second",
+        "third",
+        "fourth",
+        "fifth",
+        "sixth",
+        "seventh",
+        "eighth",
+        "ninth",
+        "tenth",
+        "eleventh",
+        "twelfth",
+        "thirteenth",
+        "fourteenth",
+        "fifteenth",
+        "sixteenth",
+        "seventeenth",
+        "eighteenth",
+        "nineteenth",
     ];
     match d {
         0..=19 => ONES[d as usize].into(),
@@ -196,8 +214,21 @@ impl Date<'_> {
 pub fn sample() -> Today {
     let t = |s: &str| s.to_string();
     Today {
-        day: 28, month: 12, of_year: 362, year_days: 365, of_week: 0, letters: ["M", "T", "W", "T", "F", "S", "S"].map(t).to_vec(), full: t("Monday 28 December"), short: t("Mon 28 Dec"),
-        weekday: t("Monday"), month_name: t("December"), weekday_short: t("MON"), month_short: t("DEC"), numbers: t("28 · 12"), little: t("28 Dec"), english: true,
+        day: 28,
+        month: 12,
+        of_year: 362,
+        year_days: 365,
+        of_week: 0,
+        letters: ["M", "T", "W", "T", "F", "S", "S"].map(t).to_vec(),
+        full: t("Monday 28 December"),
+        short: t("Mon 28 Dec"),
+        weekday: t("Monday"),
+        month_name: t("December"),
+        weekday_short: t("MON"),
+        month_short: t("DEC"),
+        numbers: t("28 · 12"),
+        little: t("28 Dec"),
+        english: true,
     }
 }
 
@@ -230,7 +261,11 @@ mod tests {
                 let half = d.half(&mut c);
                 d.draw(&mut c, &Place::HERE, 500., 100., Rgb::BLACK, 0.8);
                 assert!(!c.put.is_empty() && half > 5.);
-                assert!(c.put.iter().all(|p| (p.1 - 500.).abs() <= half + 1. && p.2 > 100. && p.2 <= 100. + d.tall() + 1.), "{style:?} {half} {:?}", c.put);
+                assert!(
+                    c.put.iter().all(|p| (p.1 - 500.).abs() <= half + 1. && p.2 > 100. && p.2 <= 100. + d.tall() + 1.),
+                    "{style:?} {half} {:?}",
+                    c.put
+                );
             }
         }
     }

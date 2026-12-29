@@ -28,8 +28,8 @@ pub struct Pack {
 }
 
 #[rustfmt::skip]
-const FLAGS: [&str; 16] = [
-    "alarm", "seconds", "realMoon", "bend", "meteors", "surge", "wake", "daylight", "date", "moving", "night", "haptics", "buzz", "namesOnly", "silentToo", "autoOpen",
+const FLAGS: [&str; 17] = [
+    "alarm", "seconds", "realMoon", "bend", "swirl", "meteors", "surge", "wake", "daylight", "date", "moving", "night", "haptics", "buzz", "namesOnly", "silentToo", "autoOpen",
 ];
 #[rustfmt::skip]
 const NUMBERS: [(&str, i32, i32); 18] = [
@@ -66,8 +66,8 @@ const OWN: [&str; 23] = [
 ];
 /// What a look remembers, by the phone's names.
 #[rustfmt::skip]
-const WORN: [&str; 40] = [
-    "scene", "style", "power", "powerWhen", "atX", "atY", "turn", "alarm", "seconds", "nameInk", "textInk", "textSize", "busy", "realMoon", "bend", "meteors", "surge", "wake", "daylight",
+const WORN: [&str; 41] = [
+    "scene", "style", "power", "powerWhen", "atX", "atY", "turn", "alarm", "seconds", "nameInk", "textInk", "textSize", "busy", "realMoon", "bend", "swirl", "meteors", "surge", "wake", "daylight",
     "pulse", "colours", "moon", "eyeLight", "darkest", "brightest", "breath", "weight", "clockSize", "date", "moving", "speed", "tint",
     "drift", "dateStyle", "dateAt", "dateFace", "dateSize", "dateX", "dateY", "dateInk",
 ];
@@ -372,7 +372,11 @@ impl Look {
         let looks = self.looks.iter().map(|l| {
             let worn = |k: &String| WORN.contains(&base(k).split(':').next().unwrap_or(k));
             let all = l.look().kit_only().into_iter().filter(|(k, _)| worn(k)).collect();
-            Json::Map(Map::from([("name".into(), Json::Text(l.name.clone())), ("from".into(), Json::Num(l.from as f64)), ("all".into(), Json::Map(all))]))
+            Json::Map(Map::from([
+                ("name".into(), Json::Text(l.name.clone())),
+                ("from".into(), Json::Num(l.from as f64)),
+                ("all".into(), Json::Map(all)),
+            ]))
         });
         m.insert("looks".into(), Json::List(looks.collect()));
         let who = self.who.iter().map(|(key, p)| {
@@ -408,6 +412,7 @@ impl Look {
             ("busy", n(self.busy)),
             ("realMoon", f(self.real_moon)),
             ("bend", f(self.bend)),
+            ("swirl", f(self.swirl)),
             ("meteors", f(self.meteors)),
             ("surge", f(self.surge)),
             ("wake", f(self.wake)),
@@ -545,6 +550,7 @@ impl Look {
             ("seconds", &mut l.seconds),
             ("realMoon", &mut l.real_moon),
             ("bend", &mut l.bend),
+            ("swirl", &mut l.swirl),
             ("meteors", &mut l.meteors),
             ("surge", &mut l.surge),
             ("wake", &mut l.wake),
@@ -608,7 +614,8 @@ impl Look {
             // Exactly where it was on this laptop, unless it has been moved on the phone since.
             let there = (n("atX", 0), n("atY", 0));
             let mine = (n("laptopX", i32::MAX), n("laptopY", i32::MAX));
-            (o.x, o.y) = if mine.0 != i32::MAX && mine.1 != i32::MAX && to_phone(mine.0, mine.1) == there { mine } else { from_phone(there.0, there.1) };
+            (o.x, o.y) =
+                if mine.0 != i32::MAX && mine.1 != i32::MAX && to_phone(mine.0, mine.1) == there { mine } else { from_phone(there.0, there.1) };
             let words = |k: &str| match get(k) {
                 Some(Json::Text(t)) => t.as_str(),
                 _ => "",
@@ -624,7 +631,11 @@ impl Look {
             };
             let there = (n("dateX", 0), n("dateY", 0));
             let mine = (n("laptopDateX", i32::MAX), n("laptopDateY", i32::MAX));
-            (d.x, d.y) = if mine.0 != i32::MAX && mine.1 != i32::MAX && date_to_phone(mine.0, mine.1) == there { mine } else { date_from_phone(there.0, there.1) };
+            (d.x, d.y) = if mine.0 != i32::MAX && mine.1 != i32::MAX && date_to_phone(mine.0, mine.1) == there {
+                mine
+            } else {
+                date_from_phone(there.0, there.1)
+            };
             l.own.insert(id.into(), o);
         }
         l
@@ -644,7 +655,8 @@ mod tests {
     fn n(v: i32) -> Json {
         Json::Num(v as f64)
     }
-    const WHO: &str = r#"{"wa:1":{"name":"Priya","SEA":"whale","ink":-5635841,"near":1,"buzz":true},"wa:2":{"name":"Flat 4","SEA":"jelly","hidden":true}}"#;
+    const WHO: &str =
+        r#"{"wa:1":{"name":"Priya","SEA":"whale","ink":-5635841,"near":1,"buzz":true},"wa:2":{"name":"Flat 4","SEA":"jelly","hidden":true}}"#;
     /// The same as in the phone's own tests.
     fn here() -> Map {
         let mut m = map(
@@ -764,10 +776,49 @@ mod tests {
     /// A laptop with everything changed.
     fn mine() -> Look {
         let mut l = Look {
-            world: World::Koi, pulse: Pulse::Off, when: When::Low, turn: Turn::Dust, seconds: true, name_ink: Ink::Own(0x35DD84), text_ink: Ink::Clock, text_size: 120, busy: 3, darkest: 20, brightest: 90,
-            breath: 12, date: true, moon: 70, real_moon: true, own_light: false, daylight: false, bend: false, meteors: false, surge: false, wake: false, moving: false, speed: 150, matching: true, frames: 60,
-            names_only: true, dim: Dim::Hours, night_lux: 5, from: 21, until: 6, night_colour: 0xFF9A2E, night_level: 30, night_show: NightShow::Names, screen: 25, awake: Awake::Always, ease: false, idle: 10,
-            session: "2 h on battery".into(), changed: 77, folder: "D:\\Copies".into(), alarm: Some(true), ..Look::default()
+            world: World::Koi,
+            pulse: Pulse::Off,
+            when: When::Low,
+            turn: Turn::Dust,
+            seconds: true,
+            name_ink: Ink::Own(0x35DD84),
+            text_ink: Ink::Clock,
+            text_size: 120,
+            busy: 3,
+            darkest: 20,
+            brightest: 90,
+            breath: 12,
+            date: true,
+            moon: 70,
+            real_moon: true,
+            own_light: false,
+            daylight: false,
+            bend: false,
+            swirl: false,
+            meteors: false,
+            surge: false,
+            wake: false,
+            moving: false,
+            speed: 150,
+            matching: true,
+            frames: 60,
+            names_only: true,
+            dim: Dim::Hours,
+            night_lux: 5,
+            from: 21,
+            until: 6,
+            night_colour: 0xFF9A2E,
+            night_level: 30,
+            night_show: NightShow::Names,
+            screen: 25,
+            awake: Awake::Always,
+            ease: false,
+            idle: 10,
+            session: "2 h on battery".into(),
+            changed: 77,
+            folder: "D:\\Copies".into(),
+            alarm: Some(true),
+            ..Look::default()
         };
         l.set_colours(vec![0xFF0000, 0x00FF00]);
         l.set_own(|o| *o = Own { style: Style::Serif, battery: Battery::Tide, x: 57, y: -99, weight: 400, size: 120, ..Own::default() });
@@ -790,7 +841,10 @@ mod tests {
         other.keep(None);
         assert_eq!(l, other.with(&p, true));
         // Whatever this laptop's settings are, they're only ever in the part that's about one device.
-        assert!(p.settings.keys().all(|k| !k.starts_with("laptop")) && p.looks.iter().all(|l| l["all"].map().unwrap().keys().all(|k| !k.starts_with("laptop"))));
+        assert!(
+            p.settings.keys().all(|k| !k.starts_with("laptop"))
+                && p.looks.iter().all(|l| l["all"].map().unwrap().keys().all(|k| !k.starts_with("laptop")))
+        );
         assert!(p.own.keys().any(|k| k == "laptopX@koi"));
     }
 
@@ -806,7 +860,10 @@ mod tests {
         let own = |w: World| Look { world: w, ..l.clone() }.own();
         assert_eq!((Style::Words, Battery::Scene, 0), (own(World::Ocean).style, own(World::Forest).battery, own(World::Koi).x));
         // What's about this laptop, or private, is as it was.
-        assert_eq!((60, true, NightShow::Names, 25, Awake::Always, 10, 5), (l.frames, l.names_only, l.night_show, l.screen, l.awake, l.idle, l.night_lux));
+        assert_eq!(
+            (60, true, NightShow::Names, 25, Awake::Always, 10, 5),
+            (l.frames, l.names_only, l.night_show, l.screen, l.awake, l.idle, l.night_lux)
+        );
         assert_eq!((was.folder.as_str(), was.session.as_str()), (l.folder.as_str(), l.session.as_str()));
         // Both have a Dusk, and the one that came wins.
         assert_eq!(vec!["Dusk", "Midnight"], l.looks.iter().map(|l| l.name.as_str()).collect::<Vec<_>>());
@@ -856,7 +913,8 @@ mod tests {
             let one = |all: &str| matches!(v, Json::Text(t) if all.split(' ').any(|a| a == t));
             let colour = |n: f64| n.fract() == 0. && (-16777216. ..0.).contains(&n);
             match k.split(['@', ':']).next().unwrap() {
-                "alarm" | "seconds" | "realMoon" | "bend" | "meteors" | "surge" | "wake" | "daylight" | "date" | "moving" | "night" | "namesOnly" => matches!(v, Json::Flag(_)),
+                "alarm" | "seconds" | "realMoon" | "bend" | "swirl" | "meteors" | "surge" | "wake" | "daylight" | "date" | "moving" | "night"
+                | "namesOnly" => matches!(v, Json::Flag(_)),
                 "textSize" => whole(80., 140.),
                 "busy" => whole(1., 8.),
                 "moon" => whole(15., 100.),
@@ -897,7 +955,25 @@ mod tests {
         let mut l = mine();
         for (i, w) in World::ALL.into_iter().enumerate() {
             l.world = w;
-            l.set_own(|o| *o = Own { style: Style::ALL[i], battery: Battery::ALL[i], x: 999 * (i as i32 - 5), y: 999 * (5 - i as i32), weight: 300, size: 170, date: DateOwn { style: Dated::ALL[i % 9], at: [DateAt::Above, DateAt::LowRight][i % 2], face: DateFace::Old, size: 9 * i as i32, x: 401 * (i as i32 - 5), y: -299 * (i as i32 - 5), ink: [Ink::Soft, Ink::Own(0x123456)][i % 2] } });
+            l.set_own(|o| {
+                *o = Own {
+                    style: Style::ALL[i],
+                    battery: Battery::ALL[i],
+                    x: 999 * (i as i32 - 5),
+                    y: 999 * (5 - i as i32),
+                    weight: 300,
+                    size: 170,
+                    date: DateOwn {
+                        style: Dated::ALL[i % 9],
+                        at: [DateAt::Above, DateAt::LowRight][i % 2],
+                        face: DateFace::Old,
+                        size: 9 * i as i32,
+                        x: 401 * (i as i32 - 5),
+                        y: -299 * (i as i32 - 5),
+                        ink: [Ink::Soft, Ink::Own(0x123456)][i % 2],
+                    },
+                }
+            });
             l.keep(None);
         }
         let f = write(&l.kit(), "laptop", 1, true);
@@ -941,7 +1017,8 @@ mod tests {
         }
         assert!(opened > 100, "{opened}");
         // Names can't break up the lines of the settings file.
-        let p = read(r#"{"vigil":1,"looks":[{"name":"a\tb\nscene=hole","all":{}}],"people":[{"name":"x\nwho=y\tz","key":"k\n\t1","SEA":"whale"}]}"#).unwrap();
+        let p = read(r#"{"vigil":1,"looks":[{"name":"a\tb\nscene=hole","all":{}}],"people":[{"name":"x\nwho=y\tz","key":"k\n\t1","SEA":"whale"}]}"#)
+            .unwrap();
         let new = Look::default().with(&p, true);
         assert_eq!((new.clone(), 1, 1), (Look::load(&new.save()), new.looks.len(), new.who.len()));
     }

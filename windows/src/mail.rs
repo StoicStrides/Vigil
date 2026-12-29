@@ -23,8 +23,27 @@ pub struct Mail {
 
 /// Apps where the first line is who it's from. Windows doesn't say which those are, so this has to know them.
 const PEOPLE: [&str; 21] = [
-    "whatsapp", "telegram", "signal", "discord", "slack", "msteams", "microsoftteams", "skype", "messenger", "instagram", "messages", "yourphone", "phonelink", "outlook",
-    "windowscommunicationsapps", "thunderbird", "proton", "zoom", "viber", "wechat", "element",
+    "whatsapp",
+    "telegram",
+    "signal",
+    "discord",
+    "slack",
+    "msteams",
+    "microsoftteams",
+    "skype",
+    "messenger",
+    "instagram",
+    "messages",
+    "yourphone",
+    "phonelink",
+    "outlook",
+    "windowscommunicationsapps",
+    "thunderbird",
+    "proton",
+    "zoom",
+    "viber",
+    "wechat",
+    "element",
 ];
 
 fn person(app: &str, label: &str) -> bool {

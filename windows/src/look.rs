@@ -1,8 +1,8 @@
 //! Everything that can be changed. It's all kept in one small text file on this computer, and nowhere else.
 
-use crate::geom::{rgb, Rgb};
 use crate::dates::Dated;
 use crate::face::{Battery, Style};
+use crate::geom::{rgb, Rgb};
 use crate::swim::{Habitat, Kind, World};
 use std::collections::BTreeMap;
 
@@ -160,7 +160,15 @@ impl DateOwn {
         let [style, at, face, size, x, y, ink] = p[..] else { return None };
         let n = |t: &str, or: i32, lo: i32, hi: i32| t.parse::<i32>().map_or(or, |n| n.clamp(lo, hi));
         let (r, z) = (DateOwn::REACH, DateOwn::SIZES);
-        Some(DateOwn { style: Dated::of(style), at: DateAt::of(at)?, face: DateFace::of(face)?, size: n(size, 100, z.0, z.1), x: n(x, 0, -r.0, r.0), y: n(y, 0, -r.1, r.1), ink: Ink::of(ink)? })
+        Some(DateOwn {
+            style: Dated::of(style),
+            at: DateAt::of(at)?,
+            face: DateFace::of(face)?,
+            size: n(size, 100, z.0, z.1),
+            x: n(x, 0, -r.0, r.0),
+            y: n(y, 0, -r.1, r.1),
+            ink: Ink::of(ink)?,
+        })
     }
 }
 pub const SIZES: (i32, i32) = (50, 170);
@@ -233,6 +241,8 @@ pub struct Look {
     /// Whether the towns seen from space follow the time of day.
     pub daylight: bool,
     pub bend: bool,
+    /// Whether the gas round the black hole keeps turning when nobody's written.
+    pub swirl: bool,
     pub meteors: bool,
     pub surge: bool,
     pub wake: bool,
@@ -275,7 +285,7 @@ impl Default for Look {
         Look {
             world: World::Ocean, pulse: Pulse::Arrive, colours: BTreeMap::new(), own: BTreeMap::new(), when: When::Always, turn: Turn::Roll, seconds: false,
             name_ink: Ink::Theirs, text_ink: Ink::Soft, text_size: 100, busy: 8, darkest: 55, brightest: 100, breath: 8, date: false, drift: Drift::Little, rest: Rest::Rest, full: 100,
-            moon: 50, real_moon: false, own_light: true, daylight: true, bend: true, meteors: true, surge: true, wake: true, moving: true, speed: 100, matching: false, frames: 120, names_only: false,
+            moon: 50, real_moon: false, own_light: true, daylight: true, bend: true, swirl: true, meteors: true, surge: true, wake: true, moving: true, speed: 100, matching: false, frames: 120, names_only: false,
             dim: Dim::Sensor, night_lux: 8, from: 22, until: 7, night_colour: NIGHT[0].1, night_level: 40, night_show: NightShow::Same,
             screen: 80, awake: Awake::Plugged, ease: true, idle: 0, session: String::new(), who: BTreeMap::new(), looks: vec![], wearing: String::new(), alarm: None, changed: 0, folder: String::new(),
         }
@@ -288,10 +298,36 @@ pub fn plain(s: &str) -> String {
 }
 
 /// Everything that a look remembers. What's private, or about this laptop, is left alone.
-const WORN: [&str; 28] = [
-    "alarm", "drift",
-    "scene", "own", "colours", "when", "turn", "seconds", "nameInk", "textInk", "textSize", "busy", "realMoon", "bend", "meteors", "surge", "wake", "daylight", "pulse", "moon", "ownLight",
-    "darkest", "brightest", "breath", "date", "moving", "speed", "matching",
+const WORN: [&str; 29] = [
+    "alarm",
+    "drift",
+    "scene",
+    "own",
+    "colours",
+    "when",
+    "turn",
+    "seconds",
+    "nameInk",
+    "textInk",
+    "textSize",
+    "busy",
+    "realMoon",
+    "bend",
+    "swirl",
+    "meteors",
+    "surge",
+    "wake",
+    "daylight",
+    "pulse",
+    "moon",
+    "ownLight",
+    "darkest",
+    "brightest",
+    "breath",
+    "date",
+    "moving",
+    "speed",
+    "matching",
 ];
 const NAMES: [&str; 8] = ["Dusk", "Midnight", "Dawn", "Tide", "Ember", "Hollow", "Drift", "Hush"];
 
@@ -376,6 +412,7 @@ impl Look {
             "ownLight" => self.own_light = flag(self.own_light),
             "daylight" => self.daylight = flag(self.daylight),
             "bend" => self.bend = flag(self.bend),
+            "swirl" => self.swirl = flag(self.swirl),
             "meteors" => self.meteors = flag(self.meteors),
             "surge" => self.surge = flag(self.surge),
             "wake" => self.wake = flag(self.wake),
@@ -480,6 +517,7 @@ impl Look {
             ("ownLight", yes(self.own_light)),
             ("daylight", yes(self.daylight)),
             ("bend", yes(self.bend)),
+            ("swirl", yes(self.swirl)),
             ("meteors", yes(self.meteors)),
             ("surge", yes(self.surge)),
             ("wake", yes(self.wake)),
@@ -505,7 +543,11 @@ impl Look {
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();
-        for (k, v) in [("alarm", self.alarm.map(yes)), ("changed", (self.changed > 0).then(|| self.changed.to_string())), ("folder", Some(self.folder.clone()).filter(|f| !f.is_empty()))] {
+        for (k, v) in [
+            ("alarm", self.alarm.map(yes)),
+            ("changed", (self.changed > 0).then(|| self.changed.to_string())),
+            ("folder", Some(self.folder.clone()).filter(|f| !f.is_empty())),
+        ] {
             out.extend(v.map(|v| (k.to_string(), v)));
         }
         for (w, c) in &self.colours {
@@ -637,7 +679,8 @@ mod tests {
 
     #[test]
     fn what_was_saved_comes_back() {
-        let mut l = Look { world: World::Hole, pulse: Pulse::Off, darkest: 20, dim: Dim::Hours, frames: 60, idle: 10, names_only: true, ..Look::default() };
+        let mut l =
+            Look { world: World::Hole, pulse: Pulse::Off, darkest: 20, dim: Dim::Hours, frames: 60, idle: 10, names_only: true, ..Look::default() };
         l.set_colours(vec![0xFF0000, 0x00FF00]);
         l.creature("whatsapp|Alex", "Alex = \t\n Smith").unwrap();
         l.creature("bank", "Bank").unwrap();

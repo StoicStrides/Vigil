@@ -342,13 +342,19 @@ fn tab(p: &mut Lines, which: usize, l: &Look, f: &Facts) {
                 p.some_inks("Colour", if d.ink == Ink::Theirs { Ink::Clock } else { d.ink }, |l, i| l.set_own(|o| o.date.ink = i));
                 let faces = [DateFace::Own, DateFace::Thin, DateFace::Regular, DateFace::Bold, DateFace::Old];
                 let now = faces.iter().position(|f| *f == d.face).unwrap_or(0) as i32;
-                let set: Set = |l, v| l.set_own(|o| o.date.face = [DateFace::Own, DateFace::Thin, DateFace::Regular, DateFace::Bold, DateFace::Old][v as usize]);
+                let set: Set =
+                    |l, v| l.set_own(|o| o.date.face = [DateFace::Own, DateFace::Thin, DateFace::Regular, DateFace::Bold, DateFace::Old][v as usize]);
                 p.pick("Lettering", &[("Its own", 0), ("Thin", 1), ("Regular", 2), ("Bold", 3), ("Old style", 4)], now, set);
                 p.dial("Size", DateOwn::SIZES.0, DateOwn::SIZES.1, d.size, "%", |l, v| l.set_own(|o| o.date.size = v));
                 let now = PUT.iter().position(|a| *a == d.at).unwrap_or(0) as i32;
                 let set: Set = |l, v| l.set_own(|o| (o.date.at, o.date.x, o.date.y) = (PUT[v as usize], 0, 0));
                 let label = if (d.x, d.y) == (0, 0) { "Drag it, or put it" } else { "Moved from" };
-                p.pick(label, &[("Under the time", 0), ("Above it", 1), ("Top left", 2), ("Top right", 3), ("Bottom left", 4), ("Bottom right", 5)], now, set);
+                p.pick(
+                    label,
+                    &[("Under the time", 0), ("Above it", 1), ("Top left", 2), ("Top right", 3), ("Bottom left", 4), ("Bottom right", 5)],
+                    now,
+                    set,
+                );
             }
             let mut all = vec![("Off", -1)];
             all.extend(Dated::ALL.iter().enumerate().map(|(i, s)| (s.label(), i as i32)));
@@ -410,6 +416,9 @@ fn tab(p: &mut Lines, which: usize, l: &Look, f: &Facts) {
             let now = [Rest::Rest, Rest::Charging, Rest::Always].iter().position(|r| *r == l.rest).unwrap_or(0) as i32;
             let set: Set = |l, v| l.rest = [Rest::Rest, Rest::Charging, Rest::Always][v as usize];
             p.pick("With nobody there, small movements", &[("Settle and rest", 0), ("Carry on while charging", 1), ("Always carry on", 2)], now, set);
+            if l.world == World::Hole {
+                p.pick("The gas", &[("Keeps turning", 1), ("Only when someone's written", 0)], l.swirl as i32, |l, v| l.swirl = v == 1);
+            }
             p.many(
                 "Little things",
                 &[
@@ -443,7 +452,8 @@ fn tab(p: &mut Lines, which: usize, l: &Look, f: &Facts) {
         }
         _ => {
             if let Some(now) = l.looks.iter().find(|s| s.name == l.wearing) {
-                let hours = [("Never", -1), ("At 7", 7), ("At 9", 9), ("At noon", 12), ("At 17", 17), ("At 20", 20), ("At 22", 22), ("At midnight", 0)];
+                let hours =
+                    [("Never", -1), ("At 7", 7), ("At 9", 9), ("At noon", 12), ("At 17", 17), ("At 20", 20), ("At 22", 22), ("At midnight", 0)];
                 let set: Set = |l, v| {
                     let name = l.wearing.clone();
                     // Only one of them at a time.

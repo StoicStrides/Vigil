@@ -253,12 +253,18 @@ fn setup(p: &mut Page, l: &Look, f: &Facts) {
     p.y += 10.;
     let folder = if f.folder.is_empty() { "Also use a folder" } else { "Change folder" };
     p.row(vec![("Back up now".into(), false, Hit::Do(Do::BackUp)), (folder.into(), false, Hit::Do(Do::Folder))], 50., 2);
-    p.note(&if f.folder.is_empty() { "Vigil's own backups go if you uninstall it. Ones in a folder don't.".to_string() } else { format!("Also kept in {}, one for each day.", f.folder) });
+    p.note(&if f.folder.is_empty() {
+        "Vigil's own backups go if you uninstall it. Ones in a folder don't.".to_string()
+    } else {
+        format!("Also kept in {}, one for each day.", f.folder)
+    });
 
     p.head("Screen and battery");
     p.choose("Smoothness while they drift", &[("30 Hz", 30), ("60 Hz", 60), ("120 Hz", 120)], l.frames, |l, v| l.frames = v, 3);
     p.note("Lower is cooler and easier on the battery. Anything you touch is always as smooth as the screen can go, and with only the clock on it draws a few times a minute.");
-    p.switch("Ease off on battery", l.ease, "No more than 60 Hz when it isn't plugged in, and 30 Hz while Windows is saving energy.", |l, v| l.ease = v == 1);
+    p.switch("Ease off on battery", l.ease, "No more than 60 Hz when it isn't plugged in, and 30 Hz while Windows is saving energy.", |l, v| {
+        l.ease = v == 1
+    });
     let awake = [Awake::Always, Awake::Plugged, Awake::Never];
     let now = awake.iter().position(|a| *a == l.awake).unwrap_or(1) as i32;
     let set: Set = |l, v| l.awake = [Awake::Always, Awake::Plugged, Awake::Never][v as usize];
@@ -267,7 +273,11 @@ fn setup(p: &mut Page, l: &Look, f: &Facts) {
     if let Some(lux) = f.lux {
         p.note(&format!("The light sensor says that the room is at {} now.", lux.round()));
     }
-    let last = if l.session.is_empty() { "After the clock has been on for a few minutes, how the battery went shows here.".into() } else { format!("Last time: {}", l.session) };
+    let last = if l.session.is_empty() {
+        "After the clock has been on for a few minutes, how the battery went shows here.".into()
+    } else {
+        format!("Last time: {}", l.session)
+    };
     p.note(&last);
 
     p.head("Opening by itself");
@@ -276,6 +286,11 @@ fn setup(p: &mut Page, l: &Look, f: &Facts) {
 
     p.head("About");
     p.note(&format!("Vigil {} for Windows. It has no way to go online, and messages are never written down. What's kept is these settings, their backups, and what belongs to which name.", f.version));
+    if f.hertz > 0 {
+        let slow = if f.hertz < 100 { " If it can do more, that's under System, Display, Advanced display in Windows' settings." } else { "" };
+        let menu = if f.smooth > 0 { format!(" The controls last slid at {} pictures a second.", f.smooth) } else { String::new() };
+        p.note(&format!("The screen's running at {} a second.{slow}{menu}", f.hertz));
+    }
     p.note("The typefaces are Saira and Cormorant, under the SIL Open Font License.");
 }
 
@@ -284,7 +299,15 @@ fn send(p: &mut Page) {
     p.note("It makes one small file in your Downloads, and shows it to you there. Drag it into Filex, then open the file on the other device.");
     p.note("It never has any messages in it. Including people adds the names of everyone who's written to you.");
     p.y += 16.;
-    p.row(vec![("Send".into(), true, Hit::Do(Do::Send(true))), ("Without people".into(), false, Hit::Do(Do::Send(false))), ("Cancel".into(), false, Hit::Go(Go::To(Sheet::Main)))], 50., 3);
+    p.row(
+        vec![
+            ("Send".into(), true, Hit::Do(Do::Send(true))),
+            ("Without people".into(), false, Hit::Do(Do::Send(false))),
+            ("Cancel".into(), false, Hit::Go(Go::To(Sheet::Main))),
+        ],
+        50.,
+        3,
+    );
 }
 
 fn backups(p: &mut Page, f: &Facts) {
@@ -375,7 +398,8 @@ fn people(p: &mut Page, l: &Look, open: &Option<String>) {
         };
         p.y += 8.;
         let kinds = l.world.kinds().into_iter();
-        let mut row: Vec<_> = kinds.map(|k| (k.about().label.to_string(), now == Some(k), one(Rc::new(move |p| (p.hidden, _) = (false, p.set(k)))))).collect();
+        let mut row: Vec<_> =
+            kinds.map(|k| (k.about().label.to_string(), now == Some(k), one(Rc::new(move |p| (p.hidden, _) = (false, p.set(k)))))).collect();
         row.push(("Don't show".into(), w.hidden, one(Rc::new(|p| p.hidden = true))));
         p.row(row, 46., 2);
         if w.hidden {
@@ -520,7 +544,11 @@ mod tests {
         let mut p = shown();
         p.ask(Asked { pack: pack.clone(), when: "today at 23:40".into(), older: true });
         let c = draw(&mut p, &l);
-        assert!(says(&c, "From your phone, saved today at 23:40.") && says(&c, "You've changed things here since then.") && says(&c, "2 saved looks and who's which creature"));
+        assert!(
+            says(&c, "From your phone, saved today at 23:40.")
+                && says(&c, "You've changed things here since then.")
+                && says(&c, "2 saved looks and who's which creature")
+        );
         assert!(!says(&c, "Put back everything"), "a phone's can't be a backup of this");
         assert_eq!(2, p.hands.hits.len());
         assert_eq!(Some(Do::Use(Box::new(pack), false)), press(&mut p, &l, 0));
@@ -528,7 +556,13 @@ mod tests {
         let pack = crate::kit::read(&crate::kit::write(&l.kit(), "laptop", 5, false)).unwrap();
         p.ask(Asked { pack: pack.clone(), when: "yesterday at 09:00".into(), older: false });
         let c = draw(&mut p, &l);
-        assert!(says(&c, "From a laptop") && says(&c, "scenes, clocks and colours. A") && !says(&c, "since then") && !says(&c, "saved look") && !says(&c, "creature"));
+        assert!(
+            says(&c, "From a laptop")
+                && says(&c, "scenes, clocks and colours. A")
+                && !says(&c, "since then")
+                && !says(&c, "saved look")
+                && !says(&c, "creature")
+        );
         assert_eq!(Some(Do::Use(Box::new(pack), true)), press(&mut p, &l, 2));
     }
 
@@ -536,7 +570,11 @@ mod tests {
     fn a_backup_can_be_put_back() {
         let l = Look::default();
         let mut p = shown();
-        let f = Facts { kept: vec![("today at 10:00".into(), "Saved by you".into()), ("yesterday at 09:00".into(), "Every day".into())], folder: "Copies".into(), ..Facts::default() };
+        let f = Facts {
+            kept: vec![("today at 10:00".into(), "Saved by you".into()), ("yesterday at 09:00".into(), "Every day".into())],
+            folder: "Copies".into(),
+            ..Facts::default()
+        };
         let draw = |p: &mut Panel| {
             let mut c = Nothing::default();
             (0..40).for_each(|_| {
