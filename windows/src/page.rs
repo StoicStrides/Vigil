@@ -2,6 +2,7 @@
 //! what's under a finger, and doing it all from a keyboard too.
 
 use crate::geom::*;
+use crate::kit::Pack;
 use crate::look::Look;
 use crate::paper::*;
 use std::rc::Rc;
@@ -16,6 +17,20 @@ pub struct Facts {
     pub refused: bool,
     pub demo: bool,
     pub version: String,
+    /// When each of Vigil's own backups was made, and why. The newest comes first.
+    pub kept: Vec<(String, String)>,
+    /// What the folder's called that they also go to, or nothing.
+    pub folder: String,
+}
+
+/// A set-up that somebody has opened, and what there is to say about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    pub pack: Pack,
+    /// When it was saved.
+    pub when: String,
+    /// Things here have changed since then.
+    pub older: bool,
 }
 
 /// What was asked for.
@@ -29,6 +44,16 @@ pub enum Do {
     Edit,
     Setup,
     Close,
+    /// Puts the whole set-up where it can be sent from, with everybody in it or without.
+    Send(bool),
+    /// Lets you find one that has come from another device.
+    Open,
+    BackUp,
+    Folder,
+    /// Uses this set-up from now on: all of it if it's a backup, or else all but what's about this laptop.
+    Use(Box<Pack>, bool),
+    /// Puts back one of Vigil's own, by where it is in the list.
+    PutBack(usize),
 }
 
 /// Somewhere else in the same page.
@@ -36,8 +61,23 @@ pub enum Do {
 pub enum Go {
     Tab(usize),
     Surprise,
-    People(bool),
+    To(Sheet),
     Person(String),
+}
+
+/// The set-up page is a few pages.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Sheet {
+    #[default]
+    Main,
+    People,
+    Send,
+    Backups,
+    PutBack(usize),
+    /// Whether to use a set-up that's been opened.
+    Asked,
+    /// Something that went well, or didn't.
+    Said,
 }
 
 pub type Set = fn(&mut Look, i32);

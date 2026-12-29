@@ -65,7 +65,7 @@ jobs:
         shell: powershell
         run: |
           Add-Type -AssemblyName System.Drawing
-          foreach ($f in @(Get-ChildItem live/*.png) + @(Get-ChildItem shots/ocean.png, shots/hole.png, shots/forest.png, shots/great.png, shots/koi.png, shots/gale-lit-0.png, shots/edit-1.png, shots/setup.png)) {
+          foreach ($f in @(Get-ChildItem live/*.png) + @(Get-ChildItem shots/ocean.png, shots/hole.png, shots/forest.png, shots/great.png, shots/koi.png, shots/gale-lit-0.png, shots/edit-1.png, shots/setup-asked.png, shots/setup-middle.png)) {
             $b = [System.Drawing.Image]::FromFile($f.FullName); $w = 720; $s = New-Object System.Drawing.Bitmap $b, $w, ([int]($b.Height * $w / $b.Width)); $m = New-Object IO.MemoryStream; $s.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
             $t = [Convert]::ToBase64String($m.ToArray()); for ($i = 0; $i -lt $t.Length; $i += 8000) { "PICTURE $($f.BaseName) " + $t.Substring($i, [Math]::Min(8000, $t.Length - $i)) } }
       - uses: actions/upload-artifact@v4
@@ -106,27 +106,19 @@ jobs:
           - { name: ARM64, on: windows-11-arm }
           - { name: x64, on: windows-latest }
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 10
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    env:
+      # The version that people have now, to upgrade from.
+      LAST: 52416772801
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with: { name: "Vigil-Windows-${{ matrix.name }}" }
-      - shell: pwsh
-        run: |
-          $msi = "Vigil-Setup-${{ matrix.name }}.msi"
-          function Installer($how) { $p = Start-Process msiexec -ArgumentList "$how $msi /qn /l*v install.log" -Wait -PassThru; if ($p.ExitCode) { Get-Content install.log -Tail 40; throw "$how failed: $($p.ExitCode)" } }
-          Installer '/i'
-          $exe = "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe"
-          if (-not (Test-Path $exe)) { throw "It isn't at $exe" }
-          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Vigil.lnk"
-          (Get-Item $exe).VersionInfo | Format-List ProductName, ProductVersion, FileDescription
-          # Opening by itself, which adds it to what starts with Windows.
-          New-Item "$env:LOCALAPPDATA\Vigil" -ItemType Directory -Force | Out-Null; Set-Content "$env:LOCALAPPDATA\Vigil\settings.txt" 'idle=5'
-          Start-Process $exe -ArgumentList "--check $PWD\installed.txt 8" -Wait; Get-Content installed.txt
-          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-          (Get-ItemProperty $run).Vigil
-          if (-not (Get-ItemProperty $run).Vigil) { throw "It wouldn't start with Windows" }
-          Installer '/x'
-          if (Test-Path $exe) { throw 'It was left behind' }
-          if ((Get-ItemProperty $run -ErrorAction SilentlyContinue).Vigil) { throw 'It would still start with Windows' }
-          if (Test-Path "$env:LOCALAPPDATA\Vigil") { throw 'It left its settings behind' }
-          'Installed, opened, and taken away again without a trace'
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: "Vigil-Windows-${{ matrix.name }}", path: old, run-id: "${{ env.LAST }}", github-token: "${{ github.token }}" }
+      - shell: powershell
+        run: windows/ci/install.ps1 -Msi "$PWD\Vigil-Setup-${{ matrix.name }}.msi" -Old "$PWD\old\Vigil-Setup-${{ matrix.name }}.msi" -Setup windows/src/from_phone.vigil

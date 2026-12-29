@@ -1,19 +1,21 @@
 //! The window, and everything about being a good guest on somebody's laptop: when to draw, when to stop, when to keep the
 //! screen on, and when to open or close by itself.
 
+use crate::backups::{self, Copy};
 use crate::edit::Edit;
 use crate::face::Charge;
 use crate::gpu::Gpu;
 use crate::inbox::{Found, Inbox};
+use crate::kit::{self, Pack};
 use crate::look::Look;
 use crate::mail;
-use crate::page::{Do, Facts};
+use crate::page::{Asked, Do, Facts};
 use crate::panel::Panel;
 use crate::room::{self, Power, Room};
 use crate::view::{Ask, Now, View};
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 use windows::core::*;
 use windows::Devices::Sensors::{LightSensor, LightSensorReadingChangedEventArgs};
@@ -22,6 +24,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::Registry::*;
@@ -29,11 +32,13 @@ use windows::Win32::System::RemoteDesktop::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::SystemServices::*;
 use windows::Win32::System::Threading::*;
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Input::Pointer::*;
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -46,10 +51,13 @@ const PICTURE: u32 = WM_APP + 3;
 const LUX: u32 = WM_APP + 4;
 const TRAY: u32 = WM_APP + 5;
 const LEAVE: u32 = WM_APP + 6;
+const SAVED: u32 = WM_APP + 7;
+/// How this program tells the one that's already running which file was opened.
+const FILE: usize = 0x5649_474C;
 /// How long the pages for changing things stay open if nobody touches them, so that they never wear the screen.
 const PANEL: f64 = 180.;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Event {
     Press(f32, f32),
     Move(f32, f32),
@@ -75,6 +83,10 @@ enum Event {
     Close,
     Tray,
     Idle,
+    /// A set-up has been opened, by double-clicking it.
+    Offer(PathBuf),
+    /// The folder has its copy, or couldn't take it.
+    Saved(bool),
     Quit,
 }
 
@@ -106,6 +118,8 @@ pub struct Orders {
     pub demo: bool,
     /// Stays in front of everything, for trying it on a computer that has something else in the way.
     pub top: bool,
+    /// A set-up to ask about.
+    pub file: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -123,6 +137,12 @@ struct Shell {
     /// Nobody was waiting, so there are examples to look at while it's being changed.
     lent: bool,
     top: bool,
+    /// Vigil's own backups, and what the pages say about them.
+    kept: Vec<Copy>,
+    said: Vec<(String, String)>,
+    /// Whoever's writing to the folder, which can be somewhere slow.
+    writer: Option<std::thread::JoinHandle<()>>,
+    looked: f64,
     gpu: Option<Gpu>,
     inbox: Option<Inbox>,
     found: Found,
@@ -211,6 +231,78 @@ fn file() -> PathBuf {
     PathBuf::from(home).join("Vigil").join("settings.txt")
 }
 
+fn now_ms() -> i64 {
+    let t = unsafe { GetSystemTimeAsFileTime() };
+    (((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) / 10_000) as i64 - 11_644_473_600_000
+}
+/// What that moment is by the clock on the wall, and which day it's on.
+fn wall(ms: i64) -> Option<(SYSTEMTIME, i64)> {
+    // As far as Windows' own dates go.
+    let ms = Some(ms).filter(|m| (1..253_402_300_799_000).contains(m))?;
+    let t = (ms + 11_644_473_600_000) as u64 * 10_000;
+    let (mut there, mut here, mut back) = Default::default();
+    unsafe {
+        FileTimeToSystemTime(&FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 }, &mut there).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &there, &mut here).ok()?;
+        SystemTimeToFileTime(&here, &mut back).ok()?;
+    }
+    Some((here, (((back.dwHighDateTime as u64) << 32 | back.dwLowDateTime as u64) / 864_000_000_000) as i64))
+}
+/// "today at 23:40", or the date.
+fn day_of(ms: i64) -> String {
+    let (Some((t, day)), Some((_, today))) = (wall(ms), wall(now_ms())) else { return "a while ago".into() };
+    let time = format!("{:02}:{:02}", t.wHour, t.wMinute);
+    match today - day {
+        0 => format!("today at {time}"),
+        1 => format!("yesterday at {time}"),
+        _ => {
+            let mut b = [0u16; 120];
+            let n = unsafe { GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), Some(&t), w!("d MMMM yyyy"), Some(&mut b), PCWSTR::null()) };
+            format!("{} at {time}", String::from_utf16_lossy(&b[..(n as usize).saturating_sub(1)]))
+        }
+    }
+}
+
+/// Lets somebody choose a set-up, or a folder. None if they'd rather not.
+fn choose(window: HWND, folder: bool) -> Option<PathBuf> {
+    unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let how = d.GetOptions().ok()?;
+        d.SetOptions(how | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | if folder { FOS_PICKFOLDERS } else { FOS_FILEMUSTEXIST }).ok()?;
+        if folder {
+            d.SetTitle(w!("Where should backups go as well?")).ok()?;
+        } else {
+            let kinds = [COMDLG_FILTERSPEC { pszName: w!("Vigil set-ups"), pszSpec: w!("*.vigil") }, COMDLG_FILTERSPEC { pszName: w!("All files"), pszSpec: w!("*.*") }];
+            d.SetFileTypes(&kinds).ok()?;
+            d.SetTitle(w!("Open a set-up")).ok()?;
+        }
+        d.Show(Some(window)).ok()?;
+        let name = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(name.0 as _));
+        path
+    }
+}
+fn downloads() -> Option<PathBuf> {
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+        let path = p.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(p.0 as _));
+        path
+    }
+}
+/// Shows one file in its folder, ready to be dragged somewhere.
+fn show(file: &Path) {
+    unsafe {
+        let _ = AllowSetForegroundWindow(u32::MAX);
+        let mut at = std::ptr::null_mut();
+        if SHParseDisplayName(&HSTRING::from(file.as_os_str()), None, &mut at, 0, None).is_ok() {
+            let _ = SHOpenFolderAndSelectItems(at, None, 0);
+            CoTaskMemFree(Some(at as _));
+        }
+    }
+}
+
 pub fn run(orders: Orders) -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -222,7 +314,11 @@ pub fn run(orders: Orders) -> Result<()> {
                 let mut id = 0;
                 GetWindowThreadProcessId(w, Some(&mut id));
                 let _ = AllowSetForegroundWindow(id);
-                if !orders.wait {
+                if let Some(f) = &orders.file {
+                    let name: Vec<u16> = f.to_string_lossy().encode_utf16().collect();
+                    let data = COPYDATASTRUCT { dwData: FILE, cbData: name.len() as u32 * 2, lpData: name.as_ptr() as _ };
+                    let _ = SendMessageTimeoutW(w, WM_COPYDATA, WPARAM(0), LPARAM(&data as *const _ as isize), SMTO_ABORTIFHUNG, 5000, None);
+                } else if !orders.wait {
                     let _ = PostMessageW(Some(w), OPEN, WPARAM(0), LPARAM(0));
                 }
             }
@@ -274,6 +370,10 @@ pub fn run(orders: Orders) -> Result<()> {
             edit: Edit::default(),
             lent: false,
             top: orders.top,
+            kept: vec![],
+            said: vec![],
+            writer: None,
+            looked: 0.,
             gpu: None,
             inbox: None,
             found: Found { allowed: true, ..Found::default() },
@@ -320,6 +420,9 @@ pub fn run(orders: Orders) -> Result<()> {
             }
         } else {
             s.open(false)?;
+            if let Some(f) = &orders.file {
+                s.offer(f);
+            }
         }
         s.live(orders)
     }
@@ -432,6 +535,17 @@ unsafe extern "system" fn hear(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT
         // Alt and a key shouldn't make a sound, or open a menu that isn't there.
         WM_SYSCOMMAND if a.0 as u32 & 0xFFF0 == SC_KEYMENU => {}
         WM_TIMER => push(Event::Idle),
+        // Another program can send anything, so this is only ever the name of a file to ask about.
+        WM_COPYDATA if b.0 != 0 => {
+            let d = &*(b.0 as *const COPYDATASTRUCT);
+            if d.dwData != FILE || d.cbData > 65_534 || d.lpData.is_null() {
+                return LRESULT(0);
+            }
+            let name: Vec<u16> = std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize).chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            push(Event::Offer(String::from_utf16_lossy(&name).into()));
+            return LRESULT(1);
+        }
+        SAVED => push(Event::Saved(a.0 != 0)),
         WM_CLOSE => push(Event::Close),
         WM_ENDSESSION if a.0 != 0 => push(Event::Quit),
         OPEN => push(Event::Open),
@@ -537,6 +651,7 @@ pub fn goodbye() {
         }
     }
     let f = file();
+    backups::clear(&f.with_file_name("backups"));
     let _ = std::fs::remove_file(f.with_extension("new"));
     let _ = std::fs::remove_file(&f);
     // This only works if there's nothing else in there.
@@ -663,6 +778,7 @@ impl Shell {
                 self.change(l);
             }
         }
+        self.daily();
         self.save();
         self.shown = false;
         self.panel = Panel::default();
@@ -763,8 +879,11 @@ impl Shell {
 
     // Settings
 
-    fn change(&mut self, l: Look) {
+    fn change(&mut self, mut l: Look) {
         let was = self.view.look.clone();
+        if !l.same(&was) {
+            l.changed = now_ms();
+        }
         let idle = l.idle != was.idle;
         let power = (l.ease, l.awake, l.dim) != (was.ease, was.awake, was.dim);
         let now = self.now();
@@ -792,6 +911,80 @@ impl Shell {
         if folder.is_some_and(|r| r.is_ok()) && std::fs::write(&new, &text).is_ok() && std::fs::rename(&new, &self.file).is_ok() {
             self.saved = text;
         }
+    }
+
+    // The whole set-up: to and from other devices, and backups
+
+    fn home(&self) -> PathBuf {
+        self.file.with_file_name("backups")
+    }
+    fn text(&self, people: bool) -> String {
+        kit::write(&self.view.look.kit(), "laptop", now_ms(), people)
+    }
+    fn keep(&mut self, why: &str) -> bool {
+        let ok = backups::keep(&self.home(), &self.text(true), why, now_ms());
+        self.count();
+        ok
+    }
+    /// Finds out which backups there are.
+    fn count(&mut self) {
+        self.kept = backups::all(&self.home());
+        self.said = self.kept.iter().map(|c| (day_of(c.time), c.why.clone())).collect();
+    }
+    /// Puts today's copy in the folder that was chosen. It says how that went if [tell].
+    fn outside(&mut self, tell: bool) {
+        let folder = PathBuf::from(&self.view.look.folder);
+        let (text, to) = (self.text(true), To(self.window));
+        let day = wall(now_ms()).map(|(t, _)| format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay)).unwrap_or_default();
+        self.writer = Some(std::thread::spawn(move || {
+            let ok = backups::outside(&folder, &text, &day);
+            if tell {
+                to.say(SAVED, ok as usize);
+            }
+        }));
+    }
+    /// A copy if it's been a day and something's changed since.
+    fn daily(&mut self) {
+        if backups::due(&self.home(), self.view.look.changed, now_ms()) && self.keep("Every day") && !self.view.look.folder.is_empty() {
+            self.outside(false);
+        }
+    }
+    fn back_up(&mut self) {
+        if !self.keep("Saved by you") {
+            self.panel.say("It couldn't be saved. The laptop may be full.");
+        } else if self.view.look.folder.is_empty() {
+            self.panel.say("Saved.");
+        } else {
+            self.outside(true);
+        }
+    }
+    /// Asks about a set-up that's been opened, whether or not the clock was.
+    fn offer(&mut self, file: &Path) {
+        let r = backups::read(file);
+        if self.open(false).is_err() {
+            return;
+        }
+        self.alone = false;
+        self.settings(true);
+        match r {
+            Ok(pack) => {
+                let older = self.view.look.changed > pack.saved && pack.saved > 0;
+                self.panel.ask(Asked { when: day_of(pack.saved), older, pack });
+            }
+            Err(e) => self.panel.say(&e),
+        }
+        self.stale = true;
+    }
+    /// Nothing's replaced until there's a copy of what was here.
+    fn take(&mut self, p: &Pack, whole: bool) {
+        if !self.keep(if whole { "Before putting one back" } else { "Before a new set-up" }) {
+            self.panel.say("Vigil couldn't keep a copy of what's here now, so it hasn't changed anything. The laptop may be full.");
+            return;
+        }
+        let l = self.view.look.with(p, whole);
+        self.change(l);
+        self.save();
+        self.settings(false);
     }
 
     /// Gets ready to open by itself, or stops being ready.
@@ -895,6 +1088,36 @@ impl Shell {
             Do::Close => self.settings(false),
             Do::Edit => self.editing(true),
             Do::Setup => self.settings(true),
+            Do::Send(people) => {
+                let made = downloads().and_then(|d| backups::send(&d, &self.text(people)));
+                if let Some(f) = made {
+                    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    self.panel.say(&format!("It's in your Downloads as \u{201c}{name}\u{201d}. Drag it into Filex, then open it on the other device."));
+                    show(&f);
+                } else {
+                    self.panel.say("It couldn't be saved in your Downloads. The laptop may be full.");
+                }
+            }
+            Do::Open => {
+                if let Some(f) = choose(self.window, false) {
+                    self.offer(&f);
+                }
+            }
+            Do::BackUp => self.back_up(),
+            Do::Folder => {
+                if let Some(f) = choose(self.window, true) {
+                    let mut l = (*self.view.look).clone();
+                    l.folder = f.to_string_lossy().into_owned();
+                    self.change(l);
+                    self.back_up();
+                }
+            }
+            Do::Use(p, whole) => self.take(&p, whole),
+            Do::PutBack(i) => match self.kept.get(i).map(|c| backups::read(&c.file)) {
+                Some(Ok(p)) => self.take(&p, true),
+                Some(Err(e)) => self.panel.say(&e),
+                None => {}
+            },
             Do::Demo(on) => {
                 self.view.demo = on;
                 self.view.set_mail(if on { mail::samples() } else { vec![] });
@@ -910,6 +1133,7 @@ impl Shell {
     fn settings(&mut self, open: bool) {
         if open {
             self.editing(false);
+            self.count();
             self.panel.show(self.now());
         } else {
             self.panel.open = false;
@@ -1100,7 +1324,13 @@ impl Shell {
             Event::Close => self.close(),
             Event::Tray => self.menu(),
             Event::Idle => self.idle(),
+            Event::Offer(f) => self.offer(&f),
+            Event::Saved(ok) => {
+                self.panel.say(if ok { "Saved." } else { "Saved in Vigil, but not in your folder. Choose the folder again." });
+                self.stale = true;
+            }
             Event::Quit => {
+                self.daily();
                 self.save();
                 self.quit = true;
             }
@@ -1259,6 +1489,11 @@ impl Shell {
         if !self.shown {
             return next;
         }
+        // It may be open for days. This never wakes anything up, and only looks when it's awake anyway.
+        if now > self.looked {
+            self.looked = now + 3600.;
+            self.daily();
+        }
         if self.view.learned {
             self.save_at = self.save_at.or(Some(now + 2.));
             next = next.min(now + 2.);
@@ -1294,7 +1529,14 @@ impl Shell {
     fn draw(&mut self) {
         let now = self.now();
         let clock = clock(self.clock24);
-        let facts = Facts { lux: self.room.lux().filter(|_| self.light.is_some()), refused: !self.found.allowed, demo: self.view.demo, version: env!("VIGIL_VERSION").into() };
+        let facts = Facts { lux: self.room.lux().filter(|_| self.light.is_some()), refused: !self.found.allowed, demo: self.view.demo, version: env!("VIGIL_VERSION").into(), kept: vec![], folder: String::new() };
+        let facts = if self.panel.open {
+            let folder = Path::new(&self.view.look.folder);
+            let folder = folder.file_name().map_or(self.view.look.folder.clone(), |n| n.to_string_lossy().into_owned());
+            Facts { kept: self.said.clone(), folder, ..facts }
+        } else {
+            facts
+        };
         let dt = (now - self.last).clamp(0., 0.1) as f32;
         self.last = now;
         self.stale = false;
@@ -1380,6 +1622,13 @@ impl Shell {
             }
         }
         self.tray(false);
+        // A slow folder gets a moment to finish, but not for ever.
+        for _ in 0..30 {
+            if self.writer.as_ref().is_none_or(|w| w.is_finished()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
         if let Some((s, t)) = self.light.take() {
             let _ = s.RemoveReadingChanged(t);
         }
@@ -1408,6 +1657,7 @@ impl Shell {
             format!("notifications allowed {}, waiting {}, asked {} times, first heard of one after {:.1} s", self.found.allowed, self.found.notes.len(), self.inbox.as_ref().map_or(0, |i| i.found().asked), self.heard.unwrap_or(-1.)),
             format!("light sensor {}", self.light.is_some()),
             format!("battery {}, saving {}, percent {:?}, shown as {:?}", self.power.battery, self.power.saving, self.power.percent, charge()),
+            format!("set-up page {}, {} backups, night at {}", if self.panel.open { format!("{:?}", self.panel.sheet()) } else { "closed".into() }, backups::all(&self.home()).len(), self.view.look.night_level),
             format!("in front {}, keeping the screen on {}", self.front, self.awake),
         ];
         let _ = std::fs::write(file, lines.join("\r\n") + "\r\n");

@@ -20,8 +20,10 @@ pub struct Panel {
     /// How far out it is, from 0 to 1.
     pub out: f32,
     tall: f32,
-    who: bool,
+    sheet: Sheet,
     person: Option<String>,
+    asked: Option<Asked>,
+    said: String,
     pub hands: Hands,
 }
 
@@ -138,6 +140,24 @@ impl Panel {
             w
         }
     }
+    pub fn to(&mut self, s: Sheet) {
+        self.sheet = s;
+        self.person = None;
+        self.hands.scroll = 0.;
+        self.hands.focus = None;
+    }
+    /// Asks whether to use a set-up. Nothing's ever used without asking.
+    pub fn ask(&mut self, a: Asked) {
+        self.asked = Some(a);
+        self.to(Sheet::Asked);
+    }
+    pub fn say(&mut self, t: &str) {
+        self.said = t.into();
+        self.to(Sheet::Said);
+    }
+    pub fn sheet(&self) -> Sheet {
+        self.sheet
+    }
     pub fn covers(&self, x: f32) -> bool {
         self.open && x >= self.hands.left
     }
@@ -163,10 +183,14 @@ impl Panel {
         c.block(&at, [0., 0., e.max(1. / k), size.1 / k], 0., 0., blend(EDGE, hue.times(0.3), night), 0.8);
         #[rustfmt::skip]
         let mut p = Page { c, at, e, x: SIDE, w: wide / dots - SIDE * 2., y: 24. - h.scroll, hits: vec![], focus: h.focus, seen: h.seen, night, hue, alpha: 1. };
-        if self.who {
-            people(&mut p, look, &self.person);
-        } else {
-            setup(&mut p, look, facts);
+        match (self.sheet, &self.asked) {
+            (Sheet::People, _) => people(&mut p, look, &self.person),
+            (Sheet::Send, _) => send(&mut p),
+            (Sheet::Backups, _) => backups(&mut p, facts),
+            (Sheet::PutBack(i), _) if i < facts.kept.len() => put_back(&mut p, i, &facts.kept[i].0),
+            (Sheet::Asked, Some(a)) => asked(&mut p, a),
+            (Sheet::Said, _) => said(&mut p, &self.said),
+            _ => setup(&mut p, look, facts),
         }
         self.tall = p.y + h.scroll + 40.;
         h.hits = p.hits;
@@ -177,23 +201,17 @@ impl Panel {
     pub fn then(&mut self, t: Option<Then>) -> Option<Do> {
         match t? {
             Then::Do(d) => return Some(d),
-            Then::Go(Go::People(on)) => {
-                self.who = on;
-                self.person = None;
-                self.hands.scroll = 0.;
-                self.hands.focus = None;
-            }
+            Then::Go(Go::To(s)) => self.to(s),
             Then::Go(Go::Person(key)) => self.person = if self.person.as_ref() == Some(&key) { None } else { Some(key) },
             Then::Go(_) => {}
         }
         None
     }
-    /// Goes back from the list of people. False if it was already on the main page.
+    /// Goes back a page. False if it was already on the main one.
     pub fn back(&mut self) -> bool {
-        let was = self.who;
-        self.who = false;
-        self.hands.scroll = 0.;
-        was
+        let was = self.sheet;
+        self.to(if matches!(was, Sheet::PutBack(_)) { Sheet::Backups } else { Sheet::Main });
+        was != Sheet::Main
     }
 }
 
@@ -221,7 +239,21 @@ fn setup(p: &mut Page, l: &Look, f: &Facts) {
     let known = l.who.len();
     let about = if known == 0 { "Fills in as they do".to_string() } else { format!("{known} so far. Choose which {one} they are, and more") };
     p.y -= 4.;
-    p.link("Everyone who writes to you", &about, Hit::Go(Go::People(true)));
+    p.link("Everyone who writes to you", &about, Hit::Go(Go::To(Sheet::People)));
+
+    p.head("Your set-up");
+    p.note("Take your scenes, clocks, colours, looks and people to another device, or get them from one. Vigil has no way to go online, so it makes a file and Filex carries it.");
+    p.y += 12.;
+    p.row(vec![("Send it".into(), false, Hit::Go(Go::To(Sheet::Send))), ("Open one".into(), false, Hit::Do(Do::Open))], 50., 2);
+    let last = match f.kept.first() {
+        None => "One a day, when something's changed".into(),
+        Some((when, _)) => format!("The last was {when}"),
+    };
+    p.link("Backups", &last, Hit::Go(Go::To(Sheet::Backups)));
+    p.y += 10.;
+    let folder = if f.folder.is_empty() { "Also use a folder" } else { "Change folder" };
+    p.row(vec![("Back up now".into(), false, Hit::Do(Do::BackUp)), (folder.into(), false, Hit::Do(Do::Folder))], 50., 2);
+    p.note(&if f.folder.is_empty() { "Vigil's own backups go if you uninstall it. Ones in a folder don't.".to_string() } else { format!("Also kept in {}, one for each day.", f.folder) });
 
     p.head("Screen and battery");
     p.choose("Smoothness while they drift", &[("30 Hz", 30), ("60 Hz", 60), ("120 Hz", 120)], l.frames, |l, v| l.frames = v, 3);
@@ -243,14 +275,83 @@ fn setup(p: &mut Page, l: &Look, f: &Facts) {
     p.note("Only while it's plugged in, and not during a video or a call. It closes again when you use the keyboard or the mouse. For this, Vigil starts with Windows and waits by the clock at the bottom of the screen.");
 
     p.head("About");
-    p.note(&format!("Vigil {} for Windows. It has no way to go online, and messages are never written down. What's kept is these settings, and what belongs to which name.", f.version));
+    p.note(&format!("Vigil {} for Windows. It has no way to go online, and messages are never written down. What's kept is these settings, their backups, and what belongs to which name.", f.version));
     p.note("The typefaces are Saira and Cormorant, under the SIL Open Font License.");
+}
+
+fn send(p: &mut Page) {
+    p.head("Send your set-up");
+    p.note("It makes one small file in your Downloads, and shows it to you there. Drag it into Filex, then open the file on the other device.");
+    p.note("It never has any messages in it. Including people adds the names of everyone who's written to you.");
+    p.y += 16.;
+    p.row(vec![("Send".into(), true, Hit::Do(Do::Send(true))), ("Without people".into(), false, Hit::Do(Do::Send(false))), ("Cancel".into(), false, Hit::Go(Go::To(Sheet::Main)))], 50., 3);
+}
+
+fn backups(p: &mut Page, f: &Facts) {
+    p.row(vec![("Back".into(), true, Hit::Go(Go::To(Sheet::Main))), ("Back up now".into(), false, Hit::Do(Do::BackUp))], 50., 2);
+    p.head("Backups");
+    if f.kept.is_empty() {
+        p.note("There aren't any yet. Vigil keeps one a day by itself when you've changed something.");
+    } else {
+        p.note("Choose one to put it back.");
+    }
+    for (i, (when, why)) in f.kept.iter().enumerate() {
+        let mut c = when.chars();
+        let when: String = c.next().into_iter().flat_map(char::to_uppercase).chain(c).collect();
+        p.link(&when, why, Hit::Go(Go::To(Sheet::PutBack(i))));
+    }
+}
+
+fn put_back(p: &mut Page, i: usize, when: &str) {
+    p.head("Put this one back?");
+    p.note(&format!("Everything goes back to how it was {when}. A copy of what's here now is kept first."));
+    p.y += 16.;
+    p.row(vec![("Put it back".into(), true, Hit::Do(Do::PutBack(i))), ("Cancel".into(), false, Hit::Go(Go::To(Sheet::Backups)))], 50., 2);
+}
+
+fn asked(p: &mut Page, a: &Asked) {
+    let k = &a.pack;
+    let laptop = k.device == "laptop";
+    p.head("Use this set-up?");
+    p.y += 6.;
+    p.text(&format!("{}, saved {}.", if laptop { "From a laptop" } else { "From your phone" }, a.when), Font::Regular, 16., WORDS);
+    if a.older {
+        p.y += 6.;
+        p.text("You've changed things here since then.", Font::Regular, 16., WORDS);
+    }
+    let mut all = vec!["scenes".to_string(), "clocks".into(), "colours".into()];
+    match k.looks.len() {
+        0 => {}
+        1 => all.push("1 saved look".into()),
+        n => all.push(format!("{n} saved looks")),
+    }
+    if !k.people.is_empty() {
+        all.push("who's which creature".into());
+    }
+    let last = all.pop().unwrap_or_default();
+    p.note(&format!("It brings its {} and {last}. A copy of what's here now is kept first, under Backups.", all.join(", ")));
+    p.y += 16.;
+    let using = |whole| Hit::Do(Do::Use(Box::new(k.clone()), whole));
+    p.row(vec![("Use it".into(), true, using(false)), ("Cancel".into(), false, Hit::Do(Do::Close))], 50., 2);
+    if laptop && !k.own.is_empty() {
+        p.y += 8.;
+        p.row(vec![("Put back everything".into(), false, using(true))], 50., 1);
+        p.note("Everything also brings what's about the laptop itself, such as how bright it is and when it opens.");
+    }
+}
+
+fn said(p: &mut Page, t: &str) {
+    p.head("Your set-up");
+    p.y += 6.;
+    p.text(t, Font::Regular, 16., WORDS);
+    p.y += 18.;
+    p.row(vec![("OK".into(), true, Hit::Go(Go::To(Sheet::Main)))], 50., 1);
 }
 
 fn people(p: &mut Page, l: &Look, open: &Option<String>) {
     let h = l.world.scene().habitat;
     let one = h.words().1;
-    p.row(vec![("Back".into(), true, Hit::Go(Go::People(false))), ("Forget everyone".into(), false, Hit::Tap(Rc::new(|l| l.who.clear())))], 50., 2);
+    p.row(vec![("Back".into(), true, Hit::Go(Go::To(Sheet::Main))), ("Forget everyone".into(), false, Hit::Tap(Rc::new(|l| l.who.clear())))], 50., 2);
     p.head("People");
     if l.who.is_empty() {
         p.note(&format!("Nobody yet. Everyone who writes to you gets {} of their own, and you can change it here.", some(one)));
@@ -337,7 +438,7 @@ mod tests {
         l.creature("a", "Alex");
         for who in [false, true] {
             let mut p = shown();
-            p.who = who;
+            p.sheet = if who { Sheet::People } else { Sheet::Main };
             p.person = who.then(|| "a".to_string());
             draw(&mut p, &l);
             assert!(p.hands.hits.len() > 14);
@@ -369,7 +470,7 @@ mod tests {
         l.creature("a", "Alex");
         let mut p = shown();
         draw(&mut p, &l);
-        assert_eq!(None, tap(&mut p, &l, |h| matches!(h, Hit::Go(Go::People(true)))));
+        assert_eq!(None, tap(&mut p, &l, |h| matches!(h, Hit::Go(Go::To(Sheet::People)))));
         let c = draw(&mut p, &l);
         assert!(c.put.iter().any(|t| t.0 == "Alex"));
         tap(&mut p, &l, |h| matches!(h, Hit::Go(Go::Person(_))));
@@ -406,5 +507,66 @@ mod tests {
         p.hands.focus = Some(0);
         let t = p.hands.enter(&l, 1.);
         assert_eq!(Some(Do::Close), p.then(t));
+    }
+
+    fn says(c: &Nothing, what: &str) -> bool {
+        c.cards.iter().any(|t| t.0.contains(what))
+    }
+
+    #[test]
+    fn a_set_up_is_never_used_without_asking() {
+        let l = Look::default();
+        let pack = crate::kit::read(include_str!("from_phone.vigil")).unwrap();
+        let mut p = shown();
+        p.ask(Asked { pack: pack.clone(), when: "today at 23:40".into(), older: true });
+        let c = draw(&mut p, &l);
+        assert!(says(&c, "From your phone, saved today at 23:40.") && says(&c, "You've changed things here since then.") && says(&c, "2 saved looks and who's which creature"));
+        assert!(!says(&c, "Put back everything"), "a phone's can't be a backup of this");
+        assert_eq!(2, p.hands.hits.len());
+        assert_eq!(Some(Do::Use(Box::new(pack), false)), press(&mut p, &l, 0));
+        assert_eq!(Some(Do::Close), press(&mut p, &l, 1));
+        let pack = crate::kit::read(&crate::kit::write(&l.kit(), "laptop", 5, false)).unwrap();
+        p.ask(Asked { pack: pack.clone(), when: "yesterday at 09:00".into(), older: false });
+        let c = draw(&mut p, &l);
+        assert!(says(&c, "From a laptop") && says(&c, "scenes, clocks and colours. A") && !says(&c, "since then") && !says(&c, "saved look") && !says(&c, "creature"));
+        assert_eq!(Some(Do::Use(Box::new(pack), true)), press(&mut p, &l, 2));
+    }
+
+    #[test]
+    fn a_backup_can_be_put_back() {
+        let l = Look::default();
+        let mut p = shown();
+        let f = Facts { kept: vec![("today at 10:00".into(), "Saved by you".into()), ("yesterday at 09:00".into(), "Every day".into())], folder: "Copies".into(), ..Facts::default() };
+        let draw = |p: &mut Panel| {
+            let mut c = Nothing::default();
+            (0..40).for_each(|_| {
+                c = Nothing::default();
+                p.draw(&mut c, SIZE, 2., 2.88, &l, &f, 0., 0.05);
+            });
+            c
+        };
+        let c = draw(&mut p);
+        assert!(says(&c, "The last was today at 10:00") && says(&c, "Also kept in Copies"));
+        p.to(Sheet::Backups);
+        assert!(says(&draw(&mut p), "Yesterday at 09:00"));
+        p.to(Sheet::PutBack(1));
+        assert!(says(&draw(&mut p), "how it was yesterday at 09:00"));
+        assert!(matches!(&p.hands.hits[0].1, Hit::Do(Do::PutBack(1))));
+        assert!(p.back() && p.sheet() == Sheet::Backups && p.back() && p.sheet() == Sheet::Main && !p.back());
+        // If they've been cleared away meanwhile, it's only the main page.
+        p.to(Sheet::PutBack(7));
+        assert!(says(&draw(&mut p), "How it looks"));
+    }
+
+    #[test]
+    fn every_page_fits() {
+        let l = Look::default();
+        for s in [Sheet::Send, Sheet::Backups, Sheet::Said] {
+            let mut p = shown();
+            p.say("Vigil couldn't keep a copy of what's here now, so it hasn't changed anything. The laptop may be full.");
+            p.to(s);
+            draw(&mut p, &l);
+            assert!(!p.hands.hits.is_empty() && p.hands.hits.iter().all(|(b, _)| b[0] >= 0. && b[0] + b[2] <= WIDE && b[3] >= 44.));
+        }
     }
 }

@@ -5,7 +5,7 @@ use crate::face::{Battery, Charge, Style};
 use crate::gpu::Gpu;
 use crate::look::{Dim, Ink, Look, NightShow, Pulse, Turn};
 use crate::mail::{samples, Mail};
-use crate::page::Facts;
+use crate::page::{Asked, Facts, Sheet};
 use crate::panel::Panel;
 use crate::swim::{Habitat, World};
 use crate::view::{Now, View};
@@ -21,6 +21,8 @@ struct Shot {
     /// Who's being read, from 1, or nobody.
     read: i32,
     panel: Option<f32>,
+    /// One of the pages about the whole set-up.
+    page: Option<fn(&mut Panel)>,
     /// Which tab of the words for changing it is open.
     edit: Option<usize>,
     minute: f64,
@@ -38,7 +40,7 @@ fn list(only: Option<&str>) -> Vec<Shot> {
     let mut add = |name: String, world, people, change: &dyn Fn(&mut Shot)| {
         #[rustfmt::skip]
         let mut s = Shot {
-            name, look: Look { world, screen: 100, ..Look::default() }, people, seconds: 24., dark: false, read: 0, panel: None, edit: None, minute: 29_700_000. + 37., clock: (22, 41), turned: None,
+            name, look: Look { world, screen: 100, ..Look::default() }, people, seconds: 24., dark: false, read: 0, panel: None, page: None, edit: None, minute: 29_700_000. + 37., clock: (22, 41), turned: None,
             touch: None, visitor: None,
         };
         change(&mut s);
@@ -107,6 +109,31 @@ fn list(only: Option<&str>) -> Vec<Shot> {
     });
     add("setup".into(), World::Ocean, 3, &|s| s.panel = Some(0.));
     add("setup-lower".into(), World::Koi, 3, &|s| s.panel = Some(700.));
+    add("setup-asked".into(), World::Koi, 3, &|s| {
+        s.panel = Some(0.);
+        s.page = Some(|p: &mut Panel| p.ask(Asked { pack: crate::kit::read(include_str!("from_phone.vigil")).unwrap(), when: "today at 23:40".into(), older: true }));
+    });
+    add("setup-laptop".into(), World::Hole, 3, &|s| {
+        s.panel = Some(0.);
+        s.page = Some(|p: &mut Panel| p.ask(Asked { pack: crate::kit::read(&crate::kit::write(&Look::default().kit(), "laptop", 1, true)).unwrap(), when: "yesterday at 09:12".into(), older: false }));
+    });
+    add("setup-send".into(), World::Ocean, 3, &|s| {
+        s.panel = Some(0.);
+        s.page = Some(|p: &mut Panel| p.to(Sheet::Send));
+    });
+    add("setup-backups".into(), World::Forest, 3, &|s| {
+        s.panel = Some(0.);
+        s.page = Some(|p: &mut Panel| p.to(Sheet::Backups));
+    });
+    add("setup-back".into(), World::Moths, 3, &|s| {
+        s.panel = Some(0.);
+        s.page = Some(|p: &mut Panel| p.to(Sheet::PutBack(1)));
+    });
+    add("setup-said".into(), World::Deep, 3, &|s| {
+        s.panel = Some(0.);
+        s.page = Some(|p: &mut Panel| p.say("Saved."));
+    });
+    add("setup-middle".into(), World::Ocean, 3, &|s| s.panel = Some(330.));
     add("matching".into(), World::Moths, 5, &|s| {
         (s.look.matching, s.look.name_ink) = (true, Ink::Clock);
         s.look.set_colours(vec![0xFF5FB0]);
@@ -142,9 +169,12 @@ pub fn take(folder: &Path, w: u32, h: u32, only: Option<&str>) -> Result<()> {
         if s.panel.is_some() {
             p.show(0.);
         }
+        if let Some(f) = s.page {
+            f(&mut p);
+        }
         v.resize(p.room(w as f32, dots), h as f32);
         g.gain = v.look.screen as f32 / 100.;
-        let facts = Facts { lux: Some(140.), version: env!("VIGIL_VERSION").into(), ..Facts::default() };
+        let facts = Facts { lux: Some(140.), version: env!("VIGIL_VERSION").into(), kept: vec![("today at 21:15".into(), "Every day".into()), ("yesterday at 08:02".into(), "Before a new set-up".into()), ("26 December 2026 at 19:40".into(), "Saved by you".into())], ..Facts::default() };
         let (hour, past) = s.clock;
         let now = |past| Now { minute: s.minute, hour, past, day: true, date: "Monday 28 December".into() };
         let mut clock = now(past);

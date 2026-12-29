@@ -29,6 +29,11 @@
         <File Id="Licence2" Source="$(var.Licences)\Cormorant-Garamond-OFL.txt" Name="Cormorant licence.txt"/>
         <Shortcut Id="Menu" Directory="ProgramMenuFolder" Name="Vigil" Target="[INSTALLFOLDER]Vigil.exe" WorkingDirectory="INSTALLFOLDER" Icon="Vigil.ico"/>
         <RegistryValue Root="HKCU" Key="Software\StoicStrides\Vigil" Name="Installed" Type="integer" Value="1" KeyPath="yes"/>
+        <!-- Opens a set-up when it's double-clicked. Only for this person, and gone again with everything else. -->
+        <RegistryValue Root="HKCU" Key="Software\Classes\.vigil" Type="string" Value="StoicStrides.Vigil.SetUp"/>
+        <RegistryValue Root="HKCU" Key="Software\Classes\StoicStrides.Vigil.SetUp" Type="string" Value="Vigil set-up"/>
+        <RegistryValue Root="HKCU" Key="Software\Classes\StoicStrides.Vigil.SetUp\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]Vigil.exe&quot;,0"/>
+        <RegistryValue Root="HKCU" Key="Software\Classes\StoicStrides.Vigil.SetUp\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]Vigil.exe&quot; &quot;%1&quot;"/>
         <RemoveFolder Id="NoFolder" Directory="INSTALLFOLDER" On="uninstall"/>
         <RemoveFolder Id="NoPrograms" Directory="Programs" On="uninstall"/>
       </Component>
