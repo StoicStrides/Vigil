@@ -43,11 +43,13 @@ It asks for two permissions: `VIBRATE`, for haptics, and `SYSTEM_ALERT_WINDOW`, 
 ## How it stays light
 
 - **The background is pure black**, so on an OLED screen most of the pixels are switched off.
-- **Nothing stays lit in one place.** The time wanders slowly from side to side and up and down, along with the planet, the black hole and the trees, so the screen wears evenly. Over a simulated month of the clock, that cut the most-used spot's light by more than half compared with the smaller movement it had before.
+- **Nothing stays lit in one place.** The time wanders slowly from side to side and up and down, along with the planet, the black hole and the trees, so the screen wears evenly. Over a simulated month of the clock, that cut the most-used spot's light by more than half compared with the smaller movement it had before. You choose how far it all goes, from just enough to clear its own pixels to all over the screen.
+- **It settles instead of stopping.** When there's nobody there, the sea goes calm and the light on the charging line fades before the screen rests, or you can have them carry on.
+- **The dark is smooth.** A screen has only 256 steps from black to white, so light that's fading is worked out exactly and then scattered by less than one step, and pictures of storms keep most of their detail in the shadows.
 - **The time is always in front.** Everybody passes behind the numbers, names included, and forest names go behind the same trees as the eyes they belong to.
 - **With only the clock on, it draws once a minute** and asks the screen for its slowest rate. It runs at the screen's fastest rate while something is moving or being touched.
 - **Lightning is soft.** Each flash is two slow swells with a few dark seconds after it, and never a strobe. In between, the storm isn't drawn at all.
-- **The hard work is done beforehand.** Everything is rendered on a computer by the tools in `tools/art`, which can take minutes for one picture: skin and shells lit from six directions, fur drawn hair by hair, light traced around a black hole, storm clouds lit from inside through every layer in front, and a wood grown from a hundred thousand twigs and leaves. The phone only has to bend, mix and place the finished pictures.
+- **The hard work is done beforehand.** Everything is rendered on a computer by the tools in `tools/art`, which can take minutes for one picture: skin and shells lit from six directions, fur drawn hair by hair, light traced around a black hole (so that its gas can then really go round), storm clouds lit from inside through every layer in front, and a wood grown from a hundred thousand twigs and leaves. The phone only has to bend, mix and place the finished pictures.
 
 ## Building it
 

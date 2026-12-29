@@ -1,10 +1,10 @@
 """The black hole's three pieces: how bright its disc is (glow.webp), where each point of the picture sees it (where.bin),
 and the gas that goes round on it (gas.webp). The shader in Fx.kt puts them together.
 
-    cc -O3 -march=native -ffast-math -fopenmp tools/art/hole.c -o hole -lm ; ./hole 330 190 4 4 hole4.raw ; python3 tools/art/hole.py app/src/main/assets/scene"""
+    cc -O3 -march=native -ffast-math -fopenmp tools/art/hole.c -o hole -lm ; ./hole 330 190 4.5 4 hole4.raw ; python3 tools/art/hole.py app/src/main/assets/scene"""
 import numpy as np, cv2, sys
 from scipy.ndimage import distance_transform_edt, gaussian_filter1d
-OUT = sys.argv[1]; K = 4; W, H = 660 * K, 380 * K; RIN, ROUT = 5.7, 15.5; TOP = 9.0
+OUT = sys.argv[1]; K = 4.5; W, H = round(660 * K), round(380 * K); RIN, ROUT = 5.7, 15.5; TOP = 9.0
 raw = np.fromfile('hole4.raw', np.float32).reshape(H, W, 7)
 # Brightness is squeezed so that the dark parts, where the eye sees steps, get most of the 256 there are.
 g = raw[..., 4:7]; print('brightest', g.reshape(-1, 3).max(0)); q = np.clip(g / TOP, 0, 1) ** .4 * 255; cv2.imwrite(f'{OUT}/hole_glow.webp', np.clip(q[..., ::-1] + .5, 0, 255).astype(np.uint8), [cv2.IMWRITE_WEBP_QUALITY, 101])

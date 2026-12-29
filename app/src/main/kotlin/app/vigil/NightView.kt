@@ -523,7 +523,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         small.textSize = o.point * K
         // While one is off the edge its name waits there, so you never miss that somebody's written.
         // In the forest it stays with the eyes instead, and goes behind the same trees.
-        val habitat = o.kind.habitat; val x = if (wood) o.x else (if (habitat == Habitat.STORM && !o.lane.isNaN()) o.lane + o.side * .3f / max(2, o.sharing) + dx * .4f else o.x).let { val m = o.half + if (lens) 42 else 14; it.coerceIn(m, max(m, wide - m)) }; val under = (o.y + o.kind.tag * lerp(1f, s.near, .6f) + 6).coerceIn(22f, TALL - 10)
+        val habitat = o.kind.habitat; val x = if (wood) o.x else (if (habitat == Habitat.STORM && !o.lane.isNaN()) o.lane + o.side * .3f / max(2, o.sharing) + dx * .2f else o.x).let { val m = o.half + if (lens) 42 else 14; it.coerceIn(m, max(m, wide - m)) }; val under = (o.y + o.kind.tag * lerp(1f, s.near, .6f) + 6).coerceIn(22f, TALL - 10)
         // A second line would be lost in the bushes, so then it goes above the eyes.
         var y = if (o.rest.isNotEmpty() && under > 318) o.y - 25 - o.point * 1.02f else under
         when (habitat) {

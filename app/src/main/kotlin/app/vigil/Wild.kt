@@ -86,9 +86,9 @@ class Wild(private val assets: AssetManager, private val ready: () -> Unit) {
     fun pads(c: Canvas, wide: Float, t: Float, dx: Float, dy: Float, paint: Paint, flower: Paint, push: (Float, Float) -> Pair<Float, Float>) {
         for ((i, p) in PADS.withIndex()) {
             val b = get("pond/pad${p[4].toInt()}", p[2] * 2) ?: continue; val x0 = if (p[0] < 440) p[0] else wide - 880 + p[0]; val w = push(x0, p[1]); val r = p[2]
-            c.save(); c.translate(x0 + 7 * sin(t / 23 + i * 2) + w.first + dx * (.35f + .1f * (i % 3)), p[1] + 5 * cos(t / 31 + i * 3) + w.second + dy * .4f); c.rotate(p[3] * 57.3f + 6 * sin(t / 27 + i)); box.set(-r, -r, r, r); c.drawBitmap(b, null, box, black); c.drawBitmap(b, null, box, paint); c.restore()
+            c.save(); c.translate(x0 + 7 * sin(t * .04f + i * 2) + w.first + dx * (.35f + .1f * (i % 3)), p[1] + 5 * cos(t * .03f + i * 3) + w.second + dy * .4f); c.rotate(p[3] * 57.3f + 6 * sin(t * .04f + i)); box.set(-r, -r, r, r); c.drawBitmap(b, null, box, black); c.drawBitmap(b, null, box, paint); c.restore()
         }
-        get("pond/lily", 72f)?.let { val w = push(96f, 86f); c.save(); c.translate(96 + 6 * sin(t / 26) + w.first + dx * .45f, 86 + 5 * cos(t / 34) + w.second + dy * .4f); c.rotate(11 * sin(t / 40)); box.set(-36f, -36f, 36f, 36f); c.drawBitmap(it, null, box, black); c.drawBitmap(it, null, box, flower); c.restore() }
+        get("pond/lily", 72f)?.let { val w = push(96f, 86f); c.save(); c.translate(96 + 6 * sin(t * .04f) + w.first + dx * .45f, 86 + 5 * cos(t * .03f) + w.second + dy * .4f); c.rotate(11 * sin(t * .02f)); box.set(-36f, -36f, 36f, 36f); c.drawBitmap(it, null, box, black); c.drawBitmap(it, null, box, flower); c.restore() }
     }
 
     // The storm
