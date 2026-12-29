@@ -13,8 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The newly installed program only looks for a window that isn't there, removes a file that isn't there, and ends. Or it isn't run at all, and one of Windows' own is instead.
-        kind: [inert, windows-own]
+        # Microsoft's own browser, drawing a page with Direct3D in software, in place of Vigil. And Vigil, only drawing, for comparison.
+        kind: [edge, windowless]
         n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     name: "${{ matrix.kind }} ${{ matrix.n }}"
     runs-on: windows-11-arm
@@ -30,7 +30,9 @@ jobs:
         run: |
           $exe = "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe"; $gap = if ($env:KIND -eq 'spaced') { 6 } else { 0 }
           function Msi($how, $what) { $p = Start-Process msiexec -ArgumentList $how, "$PWD\$what\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "$(Get-Date -Format HH:mm:ss) $how $what ended with $($p.ExitCode)"; Start-Sleep $gap }
-          function Vigil { if ($env:KIND -eq 'inert') { Start-Process $exe -ArgumentList '--goodbye' -Wait } else { Start-Process "$env:SystemRoot\System32\whoami.exe" -Wait -WindowStyle Hidden }; "$(Get-Date -Format HH:mm:ss) ran" }
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"; if (-not (Test-Path $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
+          $page = "data:text/html,<canvas id=c width=1000 height=700></canvas><script>g=c.getContext('webgl');for(i=0;i<300;i++){g.clearColor(i/300,0,1,1);g.clear(16384);g.finish()}</script>"
+          function Vigil { if ($env:KIND -eq 'edge') { $p = Start-Process $edge -ArgumentList '--headless=new', '--use-angle=d3d11-warp', '--enable-unsafe-swiftshader', '--no-first-run', "--user-data-dir=$PWD\edge", "--screenshot=$PWD\e.png", "`"$page`"" -PassThru; [void]$p.WaitForExit(20000); "picture $(Test-Path e.png)" } else { New-Item shots -ItemType Directory -Force | Out-Null; Start-Process $exe -ArgumentList '--shots', "$PWD\shots", 1024, 768, '--only', 'deep-clock' -Wait }; "$(Get-Date -Format HH:mm:ss) ran" }
           Msi '/i' 'old'
           if ($env:KIND -eq 'again-and-again') { 1..6 | ForEach-Object { Vigil } } else { Vigil; Msi '/i' 'new'; Vigil; Msi '/x' 'new'; Msi '/i' 'old'; Vigil; Msi '/i' 'new'; Vigil }
           Msi '/x' $(if ($env:KIND -eq 'again-and-again') { 'old' } else { 'new' })
@@ -38,7 +40,9 @@ jobs:
         run: |
           $exe = "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe"; $gap = if ($env:KIND -eq 'spaced') { 6 } else { 0 }
           function Msi($how, $what) { $p = Start-Process msiexec -ArgumentList $how, "$PWD\$what\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "$(Get-Date -Format HH:mm:ss) $how $what ended with $($p.ExitCode)"; Start-Sleep $gap }
-          function Vigil { if ($env:KIND -eq 'inert') { Start-Process $exe -ArgumentList '--goodbye' -Wait } else { Start-Process "$env:SystemRoot\System32\whoami.exe" -Wait -WindowStyle Hidden }; "$(Get-Date -Format HH:mm:ss) ran" }
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"; if (-not (Test-Path $edge)) { $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" }
+          $page = "data:text/html,<canvas id=c width=1000 height=700></canvas><script>g=c.getContext('webgl');for(i=0;i<300;i++){g.clearColor(i/300,0,1,1);g.clear(16384);g.finish()}</script>"
+          function Vigil { if ($env:KIND -eq 'edge') { $p = Start-Process $edge -ArgumentList '--headless=new', '--use-angle=d3d11-warp', '--enable-unsafe-swiftshader', '--no-first-run', "--user-data-dir=$PWD\edge", "--screenshot=$PWD\e.png", "`"$page`"" -PassThru; [void]$p.WaitForExit(20000); "picture $(Test-Path e.png)" } else { New-Item shots -ItemType Directory -Force | Out-Null; Start-Process $exe -ArgumentList '--shots', "$PWD\shots", 1024, 768, '--only', 'deep-clock' -Wait }; "$(Get-Date -Format HH:mm:ss) ran" }
           Msi '/i' 'old'
           if ($env:KIND -eq 'again-and-again') { 1..6 | ForEach-Object { Vigil } } else { Vigil; Msi '/i' 'new'; Vigil; Msi '/x' 'new'; Msi '/i' 'old'; Vigil; Msi '/i' 'new'; Vigil }
           Msi '/x' $(if ($env:KIND -eq 'again-and-again') { 'old' } else { 'new' })
