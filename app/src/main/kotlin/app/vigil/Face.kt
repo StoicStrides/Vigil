@@ -68,7 +68,7 @@ class Face(res: Resources) {
             Style.STACKED -> write(c, listOf(Bit(hour, x, y - z * .06f, z * .82f, 0), Bit(minute, x, y + z * .62f, z * .82f, 0)), colour, fill, y + z * .28f, z * 1.9f, t)
             Style.HOUR -> write(c, listOf(Bit(hour, x - z * .34f, y + z * .47f, z * 1.35f, 0), Bit(minute, x + z * (if (hour.length > 1) .82f else .52f), y - z * .10f, z * .5f, 1)), colour, fill, y, z * 1.35f, t)
             Style.WORDS -> write(c, listOf(Bit(Said.hour(h), x, y - z * .06f, z * .52f, 0), Bit(Said.minute(m), x, y + z * .46f, z * .52f, 0)), colour, fill, y + z * .1f, z * 1.4f, t)
-            Style.ROMAN -> write(c, listOf(Bit("${Said.roman((h + 11) % 12 + 1)}  ·  ${Said.roman(m)}", x, y + z * .24f, z * .74f, 3)), colour, fill, y, z * .74f, t)
+            Style.ROMAN -> write(c, listOf(Bit(Said.roman((h + 11) % 12 + 1) + if (m == 0) "" else "  ·  ${Said.roman(m)}", x, y + z * .24f, z * .74f, 3)), colour, fill, y, z * .74f, t)
             Style.ORBITS -> {
                 line.strokeWidth = .8f; line.color = shade(colour, .34f); c.drawCircle(x, y, z * .30f, line); c.drawCircle(x, y, z * .52f, line)
                 for (i in 0 until 12) { val a = i / 12f * TURN; ink.color = shade(colour, if (i % 3 == 0) .85f else .5f); c.drawCircle(x + cos(a) * z * .62f, y + sin(a) * z * .62f, if (i % 3 == 0) 1.6f else .9f, ink) }

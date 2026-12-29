@@ -51,4 +51,14 @@ class QuietTest {
         val p = Kit.read(Kit.write(mapOf("idle" to "always", "chargeNotice" to "clear", "drift" to "far", "dateStyle@ocean" to "week"), "laptop", 5)); val new = Kit.merge(mapOf("idle" to "rest"), p, false); assertEquals("rest", new["idle"]); assertEquals("far", new["drift"]); assertEquals("week", new["dateStyle@ocean"]); assertNull(new["chargeNotice"])
     }
     @Test fun aFlashFadesAllTheWay() { assertEquals(0f, Wild.glow(Wild.DARK), .0005f); assertTrue(Wild.glow(5f) > 0); for (i in 0..900) assertTrue(Wild.glow(i / 100f) in 0f..1f) }
+    @Test fun nothingEverHops() {
+        // From one moment to the next, however they fall across a minute.
+        for (drift in listOf("just", "little", "far", "all")) {
+            fun at(m: Double) = Roam.time(drift, m, 440f, 150f, 190f, 55f, 110f, 880f, 400f, false)
+            val step = Roam.dot(drift) / 60_000.0; var m = 29_700_000.0; var was = at(m)
+            repeat(20_000) { m += step; val now = at(m); assertTrue("$drift", abs(now.first - was.first) < .4f && abs(now.second - was.second) < .4f); was = now }
+        }
+    }
+    @Test fun onTheHourItsOnlyTheHour() { assertEquals("·", Said.roman(0)); assertEquals("IX", Said.roman(9)) }
+    @Test fun howFullIsFullStaysOnThePhone() { assertEquals(80, Kit.clean("full", 80)); assertEquals(50, Kit.clean("full", 3)); val p = Kit.read(Kit.write(mapOf("full" to 80), "laptop", 5)); assertNull(Kit.merge(emptyMap<String, Any>(), p, false)["full"]); assertEquals(80, Kit.merge(emptyMap<String, Any>(), p, true)["full"]) }
 }

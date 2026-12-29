@@ -22,6 +22,8 @@ class Edit(context: Context, private val store: Store, private val feel: Feel, p
     private val lines = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val tabs = LinearLayout(context).apply { gravity = Gravity.CENTER }
     private val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; addView(lines.apply { gravity = Gravity.BOTTOM }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
+    // Before anything that has words in it.
+    private val faces = mutableMapOf<Int, android.graphics.Typeface>(); private fun face(id: Int) = faces.getOrPut(id) { resources.getFont(id) }
     private lateinit var sheet: View
     private var tab = "Clock"; private var naming = false
     private val lit get() = store.colours.last().let { c -> Color.rgb(lerp(Color.red(c).toFloat(), 255f, .25f).toInt(), lerp(Color.green(c).toFloat(), 255f, .25f).toInt(), lerp(Color.blue(c).toFloat(), 255f, .25f).toInt()) }
@@ -40,7 +42,7 @@ class Edit(context: Context, private val store: Store, private val feel: Feel, p
     private lateinit var finish: TextView
 
     fun open() {
-        visibility = VISIBLE; build(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }; alpha = 0f; animate().alpha(1f).setDuration(260).start()
+        quick(this); quick(scroll); there = emptyList(); visibility = VISIBLE; build(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }; alpha = 0f; animate().alpha(1f).setDuration(260).start()
         lines.translationY = dp(16).toFloat(); lines.animate().translationY(0f).setDuration(420).setInterpolator(DecelerateInterpolator(2.4f)).start()
     }
     /** Out of the way while something's being moved. */
@@ -50,18 +52,28 @@ class Edit(context: Context, private val store: Store, private val feel: Feel, p
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun word(t: String, on: Boolean, strong: Boolean = false, tap: () -> Unit) = TextView(context).apply {
-        text = t; textSize = if (strong) 17f else 16f; typeface = resources.getFont(if (strong) R.font.saira_500 else R.font.saira_400); setTextColor(if (on) lit else DIM); gravity = Gravity.CENTER; includeFontPadding = false; minWidth = dp(44); minHeight = dp(44); setPadding(dp(12), 0, dp(12), 0); isSelected = on
+        text = t; textSize = if (strong) 17f else 16f; typeface = face(if (strong) R.font.saira_500 else R.font.saira_400); setTextColor(if (on) lit else DIM); gravity = Gravity.CENTER; includeFontPadding = false; minWidth = dp(44); minHeight = dp(44); setPadding(dp(12), 0, dp(12), 0); isSelected = on
         accessibilityDelegate = object : View.AccessibilityDelegate() { override fun onInitializeAccessibilityNodeInfo(v: View, i: android.view.accessibility.AccessibilityNodeInfo) { super.onInitializeAccessibilityNodeInfo(v, i); i.className = "android.widget.Button"; i.isSelected = on } }
         setOnClickListener { feel.press(); tap() }
     }
 
-    private fun again() { val at = scroll.scrollY; build(); scroll.post { scroll.scrollTo(0, at) } }
+    /**
+     * One line of the controls. They're only made again if there are different ones to show. If all that's changed is
+     * which word is lit, they're just told so, because making fifty words takes long enough to be seen as a stumble.
+     */
+    private class Line(val key: String, val make: () -> View, val show: (View) -> Unit)
+    private var there = listOf<Line>(); private val next = mutableListOf<Line>()
 
-    private fun build() {
+    /** Lines come and go at the top, so what you've just touched stays put when it's measured from the bottom. */
+    private fun again() { val under = lines.height - scroll.scrollY; if (build()) scroll.post { scroll.scrollTo(0, lines.height - under) } }
+
+    /** Whether anything had to be made again. */
+    private fun build(): Boolean {
         val lifts = tab == "Clock" || tab == "Date" || tab == "Battery"; sheet.post { sheet.post { lift(if (lifts) sheet.top + dp(26) else 0) } }
-        finish.setTextColor(lit); tabs.removeAllViews(); lines.removeAllViews()
+        finish.setTextColor(lit); next.clear()
         val all = listOf("Scene", "Clock", "Date", "Battery", "Colour", "Messages", "Alive", "Night", "Looks"); if (tab !in all) tab = "Clock"
-        for (t in all) tabs.addView(word(t, t == tab, true) { tab = t; build(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } })
+        if (tabs.childCount == 0) { for (t in all) tabs.addView(word(t, t == tab, true) { tab = t; build(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }); tabs.addView(word("Set-up", false, true) { setup() }) }
+        for (n in all.indices) light(tabs.getChildAt(n), all[n] == tab)
         when (tab) {
             "Scene" -> {
                 if (store.world == World.FOREST) { dial("Moonlight", 15, 100, store.moon) { store.moon = it }; pick("The moon", listOf(false to "Always the same", true to "Tonight's real one"), store.realMoon) { store.realMoon = it }; pick("Light from their eyes", listOf("own" to "Their colour", "plain" to "Plain"), store.eyeLight) { store.eyeLight = it } }
@@ -92,6 +104,7 @@ class Edit(context: Context, private val store: Store, private val feel: Feel, p
             }
             "Battery" -> {
                 if (store.power != Power.OFF.id) pick("Shown", listOf("always" to "Always", "charging" to "While charging", "low" to "When it's low", "touch" to "When touched"), store.powerWhen) { store.powerWhen = it }
+                pick("Counts as full", listOf(80 to "80%", 85 to "85%", 90 to "90%", 95 to "95%", 100 to "100%"), store.full) { store.full = it }
                 pick(null, Power.entries.map { it.id to it.label }, store.power) { store.power = it }
             }
             "Colour" -> {
@@ -129,41 +142,56 @@ class Edit(context: Context, private val store: Store, private val feel: Feel, p
                 some(if (looks.isEmpty()) "Keep this whole set-up, then swipe across the dark to change between them" else null, listOf<Pair<String?, String>>(null to "Save this as new") + looks.map { it.name to it.name }, { it != null && it == store.wearing }) { n -> if (n == null) { var i = looks.size + 1; while (looks.any { it.name == NAMES[(i - 1) % NAMES.size] + if (i > NAMES.size) " $i" else "" }) i++; store.save(NAMES[(i - 1) % NAMES.size] + if (i > NAMES.size) " $i" else "") } else looks.first { it.name == n }.let(store::wear) }
             }
         }
-        tabs.addView(word("Set-up", false, true) { setup() })
+        val new = next.map { it.key } != there.map { it.key }
+        if (new) { lines.removeAllViews(); for (l in next) lines.addView(l.make(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))) }
+        for ((n, l) in next.withIndex()) l.show(lines.getChildAt(n)); there = next.toList(); return new
     }
+    private fun light(v: View, on: Boolean) { (v as TextView).setTextColor(if (on) lit else DIM); if (v.isSelected != on) v.isSelected = on }
+    private fun faint(t: String, end: Int) = TextView(context).apply { text = t; textSize = 14f; typeface = face(R.font.saira_300); setTextColor(FAINT); includeFontPadding = false; setPadding(dp(12), 0, dp(end), 0); gravity = Gravity.CENTER_VERTICAL }
+    /** A line that can be pushed from side to side if it's too long, which starts with what's chosen in the middle. */
+    private fun side(row: LinearLayout) = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true; clipToPadding = false; setPadding(dp(10), 0, dp(10), 0); addView(row); quick(this) }
+    private fun middle(v: View, w: View) { val s = v as HorizontalScrollView; s.post { s.scrollTo(w.left + w.width / 2 - s.width / 2, 0) } }
+    /** Asks for as many pictures a second as the screen has, on phones where each part of the screen asks for itself. */
+    private fun quick(v: View) { if (android.os.Build.VERSION.SDK_INT >= 35) v.requestedFrameRate = 120f }
 
     /** One line of words, of which one is lit, or as many as [on] says. */
     private fun <T> some(label: String?, all: List<Pair<T, String>>, on: (T) -> Boolean, tap: (T) -> Unit) {
-        var chosen: View? = null; val row = LinearLayout(context).apply { gravity = Gravity.CENTER }
-        if (label != null) row.addView(TextView(context).apply { text = label; textSize = 14f; typeface = resources.getFont(R.font.saira_300); setTextColor(FAINT); includeFontPadding = false; setPadding(dp(12), 0, dp(10), 0); gravity = Gravity.CENTER_VERTICAL })
-        for ((v, t) in all) { val w = word(t, on(v)) { tap(v); again() }; if (on(v) && chosen == null) chosen = w; row.addView(w) }
-        val side = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true; clipToPadding = false; setPadding(dp(10), 0, dp(10), 0); addView(row) }
-        lines.addView(side, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))); chosen?.let { w -> side.post { side.scrollTo(w.left + w.width / 2 - side.width / 2, 0) } }
+        next += Line("words $label ${all.map { it.second }}", {
+            val row = LinearLayout(context).apply { gravity = Gravity.CENTER }; if (label != null) row.addView(faint(label, 10)); var chosen: View? = null
+            for ((v, t) in all) { val w = word(t, on(v)) { tap(v); again() }; if (on(v) && chosen == null) chosen = w; row.addView(w) }
+            side(row).also { s -> chosen?.let { middle(s, it) } }
+        }) { v -> val row = (v as ViewGroup).getChildAt(0) as ViewGroup; val from = if (label != null) 1 else 0; for ((n, p) in all.withIndex()) light(row.getChildAt(from + n), on(p.first)) }
     }
     private fun <T> pick(label: String?, all: List<Pair<T, String>>, now: T, tap: (T) -> Unit) = some(label, all, { it == now }, tap)
 
     private fun dial(label: String, lo: Int, hi: Int, now: Int, unit: String = "%", set: (Int) -> Unit) {
-        val row = LinearLayout(context).apply { gravity = Gravity.CENTER }; val value = TextView(context).apply { text = "$now$unit"; textSize = 15f; typeface = resources.getFont(R.font.saira_400); setTextColor(lit); minWidth = dp(52); setPadding(dp(8), 0, 0, 0) }
-        row.addView(TextView(context).apply { text = label; textSize = 14f; typeface = resources.getFont(R.font.saira_300); setTextColor(FAINT); setPadding(0, 0, dp(4), 0) })
-        row.addView(SeekBar(context).apply {
-            min = lo; max = hi; progress = now; contentDescription = label; splitTrack = false; progressDrawable = resources.getDrawable(R.drawable.line, null).mutate().apply { setTint(lit) }; thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(lit); setSize(dp(13), dp(13)) }; background = null; setPadding(dp(16), dp(12), dp(16), dp(12))
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener { private var notch = -1; override fun onProgressChanged(s: SeekBar, v: Int, user: Boolean) { value.text = "$v$unit"; if (user) { set(v); val n = (v - lo) * 24 / (hi - lo); if (n != notch) { notch = n; if (v == lo || v == hi) feel.edge() else feel.tick() } } }; override fun onStartTrackingTouch(s: SeekBar) {}; override fun onStopTrackingTouch(s: SeekBar) {} })
-        }, LinearLayout.LayoutParams(dp(250), dp(44))); row.addView(value); lines.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
+        next += Line("dial $label $lo $hi", {
+            val row = LinearLayout(context).apply { gravity = Gravity.CENTER }; val value = TextView(context).apply { textSize = 15f; typeface = face(R.font.saira_400); minWidth = dp(52); setPadding(dp(8), 0, 0, 0) }
+            row.addView(faint(label, 4))
+            row.addView(SeekBar(context).apply {
+                min = lo; max = hi; progress = now; contentDescription = label; splitTrack = false; progressDrawable = resources.getDrawable(R.drawable.line, null).mutate(); thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL; setSize(dp(13), dp(13)) }; background = null; setPadding(dp(16), dp(12), dp(16), dp(12)); quick(this)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener { private var notch = -1; override fun onProgressChanged(s: SeekBar, v: Int, user: Boolean) { value.text = "$v$unit"; if (user) { set(v); val n = (v - lo) * 24 / (hi - lo); if (n != notch) { notch = n; if (v == lo || v == hi) feel.edge() else feel.tick() } } }; override fun onStartTrackingTouch(s: SeekBar) {}; override fun onStopTrackingTouch(s: SeekBar) {} })
+            }, LinearLayout.LayoutParams(dp(250), dp(44))); row.addView(value); row
+        }) { v -> val row = v as ViewGroup; (row.getChildAt(1) as SeekBar).let { it.progress = now; it.progressDrawable.setTint(lit); (it.thumb as GradientDrawable).setColor(lit) }; (row.getChildAt(2) as TextView).let { it.text = "$now$unit"; it.setTextColor(lit) } }
     }
 
-    private fun spot(c: Int, on: Boolean, tap: () -> Unit) = FrameLayout(context).apply {
-        contentDescription = (Store.CLOCK + Store.NIGHT).firstOrNull { it.second == c }?.first ?: "One of the scene's own colours"; isSelected = on; background = if (on) GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(1), c); setSize(dp(30), dp(30)) }.let { android.graphics.drawable.InsetDrawable(it, dp(7)) } else null
-        addView(View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }; alpha = if (on) 1f else .55f }, LayoutParams(dp(16), dp(16), Gravity.CENTER)); setOnClickListener { feel.press(); tap(); again() }
+    private fun spot(c: Int, tap: () -> Unit) = FrameLayout(context).apply {
+        contentDescription = (Store.CLOCK + Store.NIGHT).firstOrNull { it.second == c }?.first ?: "One of the scene's own colours"
+        addView(View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) } }, LayoutParams(dp(16), dp(16), Gravity.CENTER)); setOnClickListener { feel.press(); tap(); again() }
     }
+    private fun ring(v: View, c: Int, on: Boolean) { if (v.isSelected == on && v.tag != null) return; v.tag = c; v.isSelected = on; v.background = if (on) GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(1), c); setSize(dp(30), dp(30)) }.let { android.graphics.drawable.InsetDrawable(it, dp(7)) } else null; (v as ViewGroup).getChildAt(0).alpha = if (on) 1f else .55f }
     private fun dots(label: String?, all: List<Int>, on: (Int) -> Boolean, tap: (Int) -> Unit) {
-        val row = LinearLayout(context).apply { gravity = Gravity.CENTER }; if (label != null) row.addView(TextView(context).apply { text = label; textSize = 14f; typeface = resources.getFont(R.font.saira_300); setTextColor(FAINT); setPadding(dp(12), 0, dp(6), 0) })
-        for (c in all) row.addView(spot(c, on(c)) { tap(c) }, LinearLayout.LayoutParams(dp(44), dp(44))); lines.addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true; addView(row) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
+        next += Line("dots $label $all", {
+            val row = LinearLayout(context).apply { gravity = Gravity.CENTER }; if (label != null) row.addView(faint(label, 6)); for (c in all) row.addView(spot(c) { tap(c) }, LinearLayout.LayoutParams(dp(44), dp(44))); side(row)
+        }) { v -> val row = (v as ViewGroup).getChildAt(0) as ViewGroup; val from = if (label != null) 1 else 0; for ((n, c) in all.withIndex()) ring(row.getChildAt(from + n), c, on(c)) }
     }
     /** What colour some words are: a rule, or a colour of their own. */
     private fun inks(label: String, now: Int, theirs: Boolean = true, set: (Int) -> Unit) {
-        val row = LinearLayout(context).apply { gravity = Gravity.CENTER }; row.addView(TextView(context).apply { text = label; textSize = 14f; typeface = resources.getFont(R.font.saira_300); setTextColor(FAINT); setPadding(dp(12), 0, dp(6), 0) })
-        for ((v, t) in listOf(0 to "Match them", 1 to "Match the clock", 2 to "Soft white").drop(if (theirs) 0 else 1)) row.addView(word(t, now == v) { set(v); again() })
-        for ((_, c) in Store.CLOCK.dropLast(1)) row.addView(spot(c, now == c) { set(c) }, LinearLayout.LayoutParams(dp(44), dp(44))); lines.addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true; addView(row) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
+        val rules = listOf(0 to "Match them", 1 to "Match the clock", 2 to "Soft white").drop(if (theirs) 0 else 1); val hues = Store.CLOCK.dropLast(1).map { it.second }
+        next += Line("inks $label $rules", {
+            val row = LinearLayout(context).apply { gravity = Gravity.CENTER }; row.addView(faint(label, 6)); for ((v, t) in rules) row.addView(word(t, now == v) { set(v); again() })
+            for (c in hues) row.addView(spot(c) { set(c) }, LinearLayout.LayoutParams(dp(44), dp(44))); side(row)
+        }) { v -> val row = (v as ViewGroup).getChildAt(0) as ViewGroup; for ((n, r) in rules.withIndex()) light(row.getChildAt(1 + n), now == r.first); for ((n, c) in hues.withIndex()) ring(row.getChildAt(1 + rules.size + n), c, now == c) }
     }
 
     private fun surprise() {

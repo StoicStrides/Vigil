@@ -46,7 +46,7 @@ class SettingsActivity : Activity(), SensorEventListener {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(40)) }
-        val preview = NightView(this, true).apply { samples = NightView.SAMPLES.take(2); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        val preview = NightView(this, examples = true, picture = true).apply { samples = NightView.SAMPLES.take(2); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         val frame = FrameLayout(this).apply {
             background = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = dp(18).toFloat() }
             foreground = GradientDrawable().apply { setStroke(dp(1), edge); cornerRadius = dp(18).toFloat() }
@@ -116,12 +116,12 @@ class SettingsActivity : Activity(), SensorEventListener {
     /** What the chosen folder is called. */
     private fun folder() = runCatching { android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(store.folder)).substringAfter(':').ifEmpty { "your storage" } }.getOrDefault("your folder")
 
-    override fun onResume() { super.onResume(); build(); sensors.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) } }
+    override fun onResume() { super.onResume(); build(); ClockScreen.pace(window, 120); if (Inbox.listener == null) { Listener.again(this, false); list.postDelayed({ if (!isFinishing && !isDestroyed) build() }, 1500) }; sensors.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) } }
     override fun onPause() { sensors.unregisterListener(this); super.onPause() }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) { luxText?.text = "The room is at ${e.values[0].roundToInt()} now." }
 
-    private fun allowed() = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty().split(':').any { ComponentName.unflattenFromString(it)?.packageName == packageName }
+    private fun allowed() = Listener.allowed(this)
 
     private fun build() {
         list.removeAllViews(); luxText = null
@@ -133,19 +133,24 @@ class SettingsActivity : Activity(), SensorEventListener {
             head("Before you start")
             note("Vigil needs your permission to see notifications. It has no internet access at all, so they can't go anywhere.\n\nIf Android says the setting is restricted, open Vigil's page in Android's settings, tap the three dots, choose Allow restricted settings, then come back.")
             row {
-                it.addView(pill("Allow notifications", true) { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, share())
-                it.addView(pill("Vigil's page") { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }, share())
+                it.addView(pill("Allow notifications", true) { runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } }, share())
+                it.addView(pill("Vigil's page") { runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) } }, share())
             }
         }
 
         head("How it looks")
         note("Hold a finger on the clock. Everything about it can be changed there while you watch: the scene, the numbers, the battery, colours, messages and what happens at night. Swipe across the dark for the next look.")
-        row { it.addView(pill("Change it now") { startActivity(Intent(this, ClockActivity::class.java).putExtra("demo", true).putExtra("change", true)) }, share()) }
+        row { it.addView(pill("Change it now") { startActivity(Intent(this, ClockActivity::class.java).putExtra("change", true)) }, share()) }
 
         val one = store.world.habitat.one; val many = store.world.habitat.many
         head("People")
         val known = store.people(store.world.habitat).size
         link("Everyone who writes to you", if (known == 0) "Fills in as they do" else "$known so far. Choose which $one they are, their colour, how close they come and who buzzes") { who(one) }
+        if (allowed()) Inbox.tally.let { t ->
+            val left = listOf(t.silent to "silent", t.charging to "about charging", t.ongoing to "always there").filter { it.first > 0 }.joinToString(", ") { "${it.first} ${it.second}" }
+            if (Inbox.listener == null) link("Not connected to your notifications", "Android hasn't started Vigil's listener again. Tap to make it") { Listener.again(this, true); list.postDelayed({ if (!isDestroyed) build() }, 1500) }
+            else link("Listening for notifications", (if (t.waiting == 0) "Nobody's waiting" else "${t.waiting} waiting") + (if (left.isEmpty()) "" else ". Left out: $left") + (if (Inbox.heard > 0) ". Last heard something at ${android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(Inbox.heard))}" else "")) { Inbox.listener?.reread(); list.postDelayed({ if (!isDestroyed) build() }, 400) }
+        }
         switch("Silent notifications too", store.silentToo) { store.silentToo = it; Inbox.listener?.reread() }
         three("The phone's own charging notices", listOf("show" to "Show them", "hide" to "Hide them here", "clear" to "Clear them from the phone"), store.chargeNotice) { store.chargeNotice = it; Inbox.listener?.reread() }
 
@@ -169,7 +174,7 @@ class SettingsActivity : Activity(), SensorEventListener {
 
         head("On the charger")
         switch("Open by itself on the wireless charger", store.autoOpen && Settings.canDrawOverlays(this), "Android only allows this for apps that may appear on top of others, so it asks you for that first.") {
-            store.autoOpen = it; if (it && !Settings.canDrawOverlays(this)) startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            store.autoOpen = it; if (it && !Settings.canDrawOverlays(this)) runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
         }
         link("Use it as the screen saver instead", "Opens Android's own setting, if your phone has it") { runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) }.onFailure { AlertDialog.Builder(this).setMessage("This phone doesn't offer Android's screen saver setting.").setPositiveButton("OK", null).show() } }
 

@@ -29,5 +29,5 @@ target = (q ** 3.1).mean(); rows = []; mean = []; now = q
 for l in range(4):
     if l: now = gaussian_filter1d(gaussian_filter1d(now, 2 ** (l - 1), axis=1, mode='wrap'), .6, axis=0, mode='nearest'); now = (now[::2] + now[1::2]) / 2
     z = now * (target / (now ** 3.1).mean()) ** (1 / 3.1); rows.append(np.vstack([z[:1]] * 4 + [z] + [z[-1:]] * 4)); print(l, z.shape, z.min(), z.max(), z.std())
-z = np.vstack(rows); print('gas', z.shape, 'average', target * 3.4); m = z.mean(1, keepdims=True); im = np.dstack([np.repeat(m, A, 1), z, z]) / 1.5 * 255
+z = np.vstack(rows); print('gas', z.shape, 'average', target * 3.4); m = z.mean(1, keepdims=True); im = np.dstack([z, z, np.repeat(m, A, 1)]) / 1.5 * 255
 cv2.imwrite(f'{OUT}/hole_gas.webp', np.clip(im + .5, 0, 255).astype(np.uint8), [cv2.IMWRITE_WEBP_QUALITY, 101])

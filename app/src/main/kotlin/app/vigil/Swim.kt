@@ -109,10 +109,13 @@ fun jet(t: Float): Float { val c = (t / JET).mod(1f); return if (c < .1f) c / .1
  */
 object Roam {
     private const val ACROSS = 101L; private const val DOWN = 67L
-    private fun there(minute: Long, of: Long) = 4 * abs(minute.mod(of) / of.toFloat() - .5f) - 1
-    /** From -1 to 1. */
-    fun x(minute: Long, of: Long = ACROSS) = there(minute, of)
-    fun y(minute: Long, of: Long = DOWN) = there(minute, of)
+    private fun there(minute: Double, of: Long) = (4 * abs(minute.mod(of.toDouble()) / of - .5) - 1).toFloat()
+    /** From -1 to 1. [minute] can be part of the way through one, so that nothing ever has to hop. */
+    fun x(minute: Double, of: Long = ACROSS) = there(minute, of)
+    fun y(minute: Double, of: Long = DOWN) = there(minute, of)
+    fun x(minute: Long) = x(minute.toDouble()); fun y(minute: Long) = y(minute.toDouble())
+    /** How many milliseconds it takes to go about as far as one dot of the screen. */
+    fun dot(drift: String) = if (drift == "just") 30_000L else 9_000L
     /** Which way round to hang a picture that's always brighter on one side. It changes from one day to the next. */
     fun flipped(minute: Long) = (minute / 1440).mod(2L) == 1L
 
@@ -123,7 +126,8 @@ object Roam {
      * Where the time goes. [x] and [y] are where it would be if it kept still, [half], [up] and [down] are how far it
      * reaches, and it stays inside [wide] and [low]. The further it goes, the longer it takes, so that it never jumps.
      */
-    fun time(drift: String, minute: Long, x: Float, y: Float, half: Float, up: Float, down: Float, wide: Float, low: Float, hole: Boolean): Pair<Float, Float> {
+    fun time(drift: String, minute: Long, x: Float, y: Float, half: Float, up: Float, down: Float, wide: Float, low: Float, hole: Boolean) = time(drift, minute.toDouble(), x, y, half, up, down, wide, low, hole)
+    fun time(drift: String, minute: Double, x: Float, y: Float, half: Float, up: Float, down: Float, wide: Float, low: Float, hole: Boolean): Pair<Float, Float> {
         val left = min(half + 12, wide / 2); val right = max(wide - half - 12, wide / 2); val top = min(up + 10, (low + up - down) / 2); val bottom = max(low - down - 6, top)
         if (drift == "all") return lerp(left, right, x(minute, 607) / 2 + .5f) to lerp(top, bottom, y(minute, 331) / 2 + .5f)
         // If it's right up against something, it moves over first, so that there's always room to wander.

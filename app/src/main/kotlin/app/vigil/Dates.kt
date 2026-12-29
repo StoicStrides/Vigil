@@ -73,6 +73,8 @@ class Dates(private val thin: Typeface, private val regular: Typeface, private v
     }
     /** With a dark edge, so that whatever passes behind can be told from it. */
     private fun write(c: Canvas, t: String, x: Float, y: Float, k: Float) {
+        // The old letters are too fine for one.
+        if (pen.typeface === old) { c.drawText(t, x, y, pen); return }
         val was = pen.color; pen.style = Paint.Style.STROKE; pen.strokeWidth = 5f; pen.strokeJoin = Paint.Join.ROUND; pen.color = Color.argb((solid(k) * 255).toInt(), 0, 0, 0); c.drawText(t, x, y, pen); pen.style = Paint.Style.FILL; pen.color = was; c.drawText(t, x, y, pen)
     }
     /** Dim, but not see-through, or whatever's behind would show in the letters. */

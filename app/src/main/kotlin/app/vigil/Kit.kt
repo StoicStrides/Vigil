@@ -21,7 +21,7 @@ object Kit {
     class Pack(val device: String, val saved: Long, val settings: Map<String, Any>, val own: Map<String, Any>, val looks: List<JSONObject>, val people: List<JSONObject>)
 
     private val FLAGS = setOf("alarm", "seconds", "realMoon", "bend", "meteors", "surge", "wake", "daylight", "date", "moving", "night", "haptics", "buzz", "namesOnly", "silentToo", "autoOpen")
-    private val NUMBERS = mapOf("textSize" to 80..140, "busy" to 1..8, "moon" to 15..100, "darkest" to 10..80, "brightest" to 10..100, "breath" to 4..30, "weight" to 200..500, "clockSize" to 50..170, "atX" to -300..300, "atY" to -150..170, "speed" to 40..250, "dateSize" to 60..300, "dateX" to -900..900, "dateY" to -400..400, "nightLux" to 1..60, "nightLevel" to 5..100, "screen" to 30..200)
+    private val NUMBERS = mapOf("textSize" to 80..140, "busy" to 1..8, "moon" to 15..100, "darkest" to 10..80, "brightest" to 10..100, "breath" to 4..30, "weight" to 200..500, "clockSize" to 50..170, "atX" to -300..300, "atY" to -150..170, "speed" to 40..250, "full" to 50..100, "dateSize" to 60..300, "dateX" to -900..900, "dateY" to -400..400, "nightLux" to 1..60, "nightLevel" to 5..100, "screen" to 30..200)
     private val CHOICES = mapOf("pulse" to setOf("always", "arrive", "off"), "powerWhen" to setOf("always", "charging", "low", "touch"), "turn" to setOf("roll", "fade", "sink", "dust"), "eyeLight" to setOf("own", "plain"), "tint" to setOf("own", "clock"), "nightShow" to setOf("same", "names", "nothing"), "drift" to setOf("just", "little", "far", "all"), "idle" to setOf("rest", "charging", "always"), "chargeNotice" to setOf("show", "hide", "clear"),
         "dateStyle" to Dated.entries.map { it.id }.toSet(), "dateAt" to setOf("under", "above", "tl", "tr", "bl", "br"), "dateFace" to setOf("own", "thin", "regular", "bold", "old"),
         "scene" to World.entries.map { it.id }.toSet(), "style" to Style.entries.map { it.id }.toSet(), "power" to Power.entries.map { it.id }.toSet())
@@ -29,7 +29,7 @@ object Kit {
     /** Each scene has its own of these. */
     private val EACH = setOf("style", "power", "atX", "atY", "weight", "clockSize", "dateStyle", "dateAt", "dateFace", "dateSize", "dateX", "dateY", "dateInk")
     /** What's private, or about one device, so it stays behind when the rest goes to another. */
-    private val OWN = setOf("frames", "screen", "nightLux", "haptics", "buzz", "silentToo", "autoOpen", "namesOnly", "nightShow", "idle", "chargeNotice")
+    private val OWN = setOf("frames", "screen", "nightLux", "haptics", "buzz", "silentToo", "autoOpen", "namesOnly", "nightShow", "idle", "chargeNotice", "full")
     private val SCENES = World.entries.map { it.id }.toSet()
 
     private fun solid(c: Int) = c or (0xFF shl 24)

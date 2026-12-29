@@ -32,7 +32,7 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
     val sky = NightView(context, demo)
     private val feel = Feel(context)
     private val strip = LinearLayout(context).apply { gravity = Gravity.CENTER; visibility = GONE }
-    private val edit = Edit(context, store, feel, settings, { change(false) }) { sky.lift(it) }.also { e -> sky.onMove = e::hush }
+    private val edit = Edit(context, store, feel, settings, { change(false) }) { sky.lift(it) }.also { e -> sky.onMove = e::hush; sky.onDone = { change(false) } }
     private val inside = FrameLayout(context)
     private val sensors = context.getSystemService(SensorManager::class.java)
     private var seen = 0f; private var lux = -1f; private val settle = Runnable { judge() }; private var darkSince = 0L; private var lightSince = 0L; private var quarter = 90f
@@ -49,8 +49,21 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
         sky.onDark = { if (strip.visibility == VISIBLE) { removeCallbacks(hide); hide.run() } else show() }
     }
 
+    /** Says so if Vigil can't hear anything, instead of looking as though nobody had written. */
+    private val deaf = Button(context).apply {
+        isAllCaps = false; textSize = 15f; typeface = resources.getFont(R.font.saira_400); setTextColor(Color.parseColor("#ffc27a")); background = null; stateListAnimator = null; visibility = GONE; setShadowLayer(dp(5).toFloat(), 0f, 0f, Color.BLACK)
+        setOnClickListener { feel.press(); if (Listener.allowed(context)) { Listener.again(context, true); settings() } else runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+    }.also { inside.addView(it, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(8) }) }
+    private var tries = 0
+    private val listen = object : Runnable { override fun run() {
+        val may = Listener.allowed(context); if (may && Inbox.listener != null || sky.demo) { deaf.visibility = GONE; tries = 0; return }
+        when (tries++) { 0 -> if (may) Listener.again(context, false); 1 -> if (may) Listener.again(context, true) }
+        if (!may || tries > 2) { deaf.text = if (may) "Android hasn't let Vigil back in to your notifications. Tap to try again" else "Vigil isn't allowed to see your notifications. Tap to allow it"; if (deaf.visibility != VISIBLE && tries < 5) { deaf.alpha = 0f; deaf.visibility = VISIBLE; deaf.animate().alpha(1f).setDuration(500).start() } else if (tries > 8) deaf.visibility = GONE }
+        postDelayed(this, if (tries > 8) 60_000 else 4_000)
+    } }
+
     /** Holding the clock brings up everything that can be changed about it. */
-    fun change(on: Boolean) { if (on == sky.editing) return; sky.editing = on; if (on) { removeCallbacks(hide); strip.visibility = GONE; edit.open() } else edit.shut() }
+    fun change(on: Boolean) { if (on == sky.editing) return; sky.lend(on); sky.editing = on; if (on) { removeCallbacks(hide); strip.visibility = GONE; edit.open() } else edit.shut() }
     val changing get() = sky.editing
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -97,14 +110,14 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
     }
 
     fun start() {
-        Session.begin()
+        Session.begin(); tries = 0; removeCallbacks(listen); postDelayed(listen, 1_500)
         context.registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         sensors.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, 1_000_000) }
         sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         shine()
     }
 
-    fun stop() { change(false); Backups.daily(context); sensors.unregisterListener(this); removeCallbacks(settle); runCatching { context.unregisterReceiver(battery) }; Session.end(store) }
+    fun stop() { change(false); removeCallbacks(listen); Backups.daily(context); sensors.unregisterListener(this); removeCallbacks(settle); runCatching { context.unregisterReceiver(battery) }; Session.end(store) }
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) {
@@ -191,10 +204,12 @@ class ClockActivity : Activity() {
         intent.getIntExtra("battery", -1).let { if (demo && it >= 0) screen.test = Charge(it / 100f, intent.getBooleanExtra("charging", true), 33) }
         if (demo && intent.getBooleanExtra("visitor", false)) screen.sky.postDelayed({ screen.sky.passBy() }, 3000)
         val peek = intent.getIntExtra("peek", -1); if (demo && peek >= 0) screen.sky.postDelayed({ screen.sky.peek(peek) }, 6000)
-        if (intent.getBooleanExtra("change", false)) screen.postDelayed({ screen.change(true) }, 700)
+        if (b == null && intent.getBooleanExtra("change", false)) screen.postDelayed({ screen.change(true) }, 700)
         byCharger = intent.getBooleanExtra("charger", false)
         if (byCharger) registerReceiver(unplugged, IntentFilter(Intent.ACTION_POWER_DISCONNECTED))
     }
+    /** Android brings back the same clock instead of opening another, so whatever it was opened for before has to end. */
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); if (i.getBooleanExtra("demo", false) || screen.sky.demo) recreate() else if (i.getBooleanExtra("change", false)) screen.postDelayed({ screen.change(true) }, 400) }
     @Deprecated("Android's newer way needs a library") override fun onBackPressed() { if (screen.changing) screen.change(false) else @Suppress("DEPRECATION") super.onBackPressed() }
     override fun onResume() { super.onResume(); screen.start() }
     override fun onPause() { screen.stop(); super.onPause() }

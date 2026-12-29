@@ -118,21 +118,23 @@ object Fx {
      * at each point of the picture, seen directly, seen round the back, and again after that. [where] is which part of the
      * disc each point sees. [gas] is the disc from above, unrolled, at four sizes.
      *
-     * The inside would wind the outside up for ever, so there are two sets of streaks, and each starts again while only
-     * the other can be seen. They're mixed so that it's just as bright, and just as streaky, all the way through.
+     * It's in rings, narrow enough not to show, and each turns at a speed of its own for ever, fading into the next. They
+     * all go round a whole number of times in [Places.ROUND], so starting again is no different from carrying on. They're
+     * mixed so that it's just as bright, and just as streaky, all the way across.
      */
     const val GAS = GRAIN + """
         uniform shader glow; uniform shader where; uniform shader gas; uniform float2 at; uniform float zoom; uniform float K; uniform float t; uniform float alpha; uniform float3 hue; uniform float3 white; uniform float turn;
-        const float P = 18;
+        const float RINGS = 16; const float ROUND = 1152;
         float2 one(float a, float v, float top, float n) { return float2(gas.eval(float2(fract(a) * 2048, top + clamp(v, 0, 1) * n)).rg) * 1.5; }
         float2 size(float a, float v, float l) { return l < .5 ? one(a, v, 4, 512) : l < 1.5 ? one(a, v, 524, 256) : l < 2.5 ? one(a, v, 788, 128) : one(a, v, 924, 64); }
         float streaks(float2 c, float2 e) {
-            float R = length(c) + .001; float ph = atan(c.y, c.x) / 6.2831853; float w = .05 * pow(5.7 / R, 1.5); float v = (R - 5.7) / 9.8;
+            float R = length(c) + .001; float ph = atan(c.y, c.x) / 6.2831853; float v = (R - 5.7) / 9.8;
             float dr = abs(dot(c, e)) / R; float da = abs(e.x * c.y - e.y * c.x) / (R * R) * 325.95; float sum = 0; float n = 0; float mid = 0;
+            float l = clamp(log2(max(max(dr * 52.2, da * .5), 1)), 0, 3); float lo = min(floor(l), 2);
             for (int i = 0; i < 2; i++) {
-                float s = t / P + float(i) * .5; float j = floor(s); float u = s - j - .5; float k = cos(3.14159265 * u); k *= k; float go = u * P;
-                float l = clamp(log2(max(max(dr * 52.2, (da + dr * 3072 * w / R * abs(go)) * .5), 1)), 0, 3); float lo = min(floor(l), 2);
-                float a = ph - w * go - mod(j, 64) * .381966 - float(i) * .23; float2 z = mix(size(a, v, lo), size(a, v, lo + 1), l - lo);
+                float x = clamp(v, 0, 1) * RINGS + float(i) * .5; float j = floor(x); float k = cos(3.14159265 * (x - j - .5)); k *= k;
+                float turns = floor(.05 * pow(5.7 / (5.7 + 9.8 * (j + .5 - float(i) * .5) / RINGS), 1.5) * ROUND + .5);
+                float a = ph - fract(t / ROUND * turns) - fract((j * 2 + float(i)) * .381966); float2 z = mix(size(a, v, lo), size(a, v, lo + 1), l - lo);
                 sum += (z.y - z.x) * k; n += k * k; mid = z.x;
             }
             return pow(max(mid + sum / sqrt(n), 0), 3.1) * 3.4;

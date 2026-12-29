@@ -41,7 +41,13 @@ import kotlin.math.sin
  * It only draws when something has changed. With nobody waiting and the clock at rest that's once a minute, and the
  * screen is asked to slow right down in between. Everything lively is a reaction to something, and then it stops.
  */
-class NightView(context: Context, private val demo: Boolean = false) : View(context) {
+/** [picture] is for the one on the settings page, which only ever shows examples. */
+class NightView(context: Context, examples: Boolean = false, private val picture: Boolean = false) : View(context) {
+    /** Whether these are examples, instead of what's really waiting. The first real one to arrive puts a stop to them. */
+    var demo = examples; private set
+    /** Some examples for while the clock's being changed, if there's nobody else to look at. */
+    private var lent = false; private val began = System.currentTimeMillis()
+    fun lend(on: Boolean) { val was = lent; lent = on && !demo && Inbox.mail.isEmpty(); if (lent) samples = SAMPLES.take(4) else if (was) sync() }
     private class One(var mail: Mail, val swim: Swimmer) {
         val kind get() = swim.kind
         var read = 0f; var push = 0f
@@ -79,9 +85,11 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
 
     // Power
 
-    private var charge: Charge? = null; private var cell = 0f; private var surged = -99f
+    private var raw: Charge? = null; private var charge: Charge? = null; private var cell = 0f; private var surged = -99f
     /** Told whenever the battery changes. [charging] going up is what sets off the light. */
-    fun power(c: Charge) { val was = charge; charge = c; if (c.charging && was?.charging != true && look.surge) { surged = now; shimmer(1) }; if (was == null || was.charging != c.charging || abs(was.level - c.level) > .004f || was.minutes != c.minutes) wake() }
+    /** As full as it's allowed to get counts as full. */
+    private fun fill() { charge = raw?.let { Charge(min(1f, it.level / look.full), it.charging, it.minutes) } }
+    fun power(charged: Charge) { val was = charge; raw = charged; fill(); val c = charge!!; if (c.charging && was?.charging != true && look.surge) { surged = now; shimmer(1) }; if (was == null || was.charging != c.charging || abs(was.level - c.level) > .004f || was.minutes != c.minutes) wake() }
     /** The phone has been picked up off the charger. */
     fun startle() { if (look.wake) { for (o in ones) { o.poke = 1f; if (o.swim.wild) o.swim.startle(wide / 2, 220f) else o.swim.watch(wide / 2, 380f) }; feel.tick(); wake() } }
 
@@ -107,13 +115,15 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
     fun passBy() { visitor = 0f; dress(); wake() }
 
     /** While it's being changed, a finger moves the time and two change its size. */
-    var editing = false; set(v) { field = v; if (!v) lifted = TALL; if (v) open(null); wake() }
+    var editing = false; set(v) { field = v; if (!v) lifted = TALL; if (v) open(null); onPace?.invoke(120); pace = -1; wake() }
     /** Keeps the time and the date above the controls while they're being chosen, until a finger moves one of them. */
     var lifted = TALL; set(v) { field = v; wake() }
     /** The same, in the screen's own dots. */
     fun lift(to: Int) { lifted = if (editing && to > 0) (to / K).coerceIn(130f, TALL) else TALL }
     /** Told when a finger starts moving something, and when it lets go. */
     var onMove: ((Boolean) -> Unit)? = null
+    /** Told when there's a tap anywhere but on the controls. */
+    var onDone: (() -> Unit)? = null
     private var bottom = TALL; private fun moving(on: Boolean) { if (on) lifted = TALL; onMove?.invoke(on) }
     var onHold: (() -> Unit)? = null
     var onSwipe: ((Int) -> Unit)? = null
@@ -145,22 +155,22 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
     private var glassHue = 0; private var glassGain = -1f
     /** The small movements (water, the light on the charging line, the gas round the black hole) have a clock of their own, which slows to a stop before the screen rests and starts again as gently. */
     private var flow = 0f; private var alive = 1f; private val fade = Soft(); private val rowsA = FloatArray(9); private val rowsB = FloatArray(9)
-    private val dates = Dates(resources.getFont(R.font.saira_200), resources.getFont(R.font.saira_400), resources.getFont(R.font.saira_500), resources.getFont(R.font.cormorant_300)); private var wasDx = 0f; private var wasDy = 0f; private var cameX = Float.NaN; private var cameY = 0f; private var goX = 0f; private var goY = 0f; private var goDx = 0f; private var goDy = 0f; private var went = -1L
+    private val dates = Dates(resources.getFont(R.font.saira_200), resources.getFont(R.font.saira_400), resources.getFont(R.font.saira_500), resources.getFont(R.font.cormorant_300)); private var mins = 0.0
     private val again = Runnable { invalidate() }
     private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "who") for (o in ones) store.person(o.mail.key, look.world.habitat)?.let { p -> o.ink = p.ink.takeIf { it != 0 } ?: o.kind.ink; o.close = when (p.near) { 1 -> 1.22f; -1 -> .80f; else -> 1f }; o.buzz = p.buzz; o.pace = paced(p.pace); o.swim.from = p.from }
         else if (key?.startsWith("dateStyle") == true) { look = Look(store); dates.set(Date(), look.dated, resources.configuration.locales[0]) }
-        else if (key != "session" && key != "looks" && key != "wearing") { val was = look; look = Look(store); dates.set(Date(), look.dated, resources.configuration.locales[0]); for (o in ones) o.swim.bent = lens; if (look.world != was.world) { ones.clear(); reading = null; started = false; lit = 0f; rings.clear(); sparks.clear(); high = 1f; phase = look.colours.size - .6f; sync() }; if (was.busy != look.busy) sync(); if (demo) { shimmer(1); noticed = SystemClock.uptimeMillis() } }
+        else if (key != "session" && key != "looks" && key != "wearing") { val was = look; look = Look(store); fill(); dates.set(Date(), look.dated, resources.configuration.locales[0]); for (o in ones) o.swim.bent = lens; if (look.world != was.world) { ones.clear(); reading = null; started = false; lit = 0f; rings.clear(); sparks.clear(); high = 1f; phase = look.colours.size - .6f; sync() }; if (was.busy != look.busy) sync(); if (demo) { shimmer(1); noticed = SystemClock.uptimeMillis() } }
         wake()
     }
-    private val arrived: () -> Unit = { sync() }
+    private val arrived: () -> Unit = { if (demo && Inbox.mail.any { it.time > began }) demo = false; if (Inbox.mail.isNotEmpty()) lent = false; sync() }
 
     /** How many times it has drawn, so that a test can check that it rests. */
     var drawn = 0; private set
 
     init { contentDescription = "Clock"; setBackgroundColor(Color.BLACK) }
 
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); look = Look(store); store.listen(changed); if (!demo) Inbox.watch(arrived) }
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); look = Look(store); fill(); store.listen(changed); if (!picture) Inbox.watch(arrived) }
     override fun onDetachedFromWindow() { store.ignore(changed); Inbox.unwatch(arrived); removeCallbacks(again); super.onDetachedFromWindow() }
     override fun onVisibilityAggregated(visible: Boolean) { super.onVisibilityAggregated(visible); if (visible) { last = 0; pace = -1; if (isAttachedToWindow) sync(); wake() } else removeCallbacks(again) }
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { K = h / TALL; wild.K = K; if (h > 0) { wide = w / K; ones.clear(); started = false; sync() } }
@@ -176,13 +186,13 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
     private fun sync() {
         if (height == 0) return
         places.show(look.world); wood.keep(look.world == World.FOREST)
-        val all = (if (demo) samples else Inbox.mail).mapNotNull { m -> kindOf(m)?.let { m to it } }
+        val all = (if (demo || lent) samples else Inbox.mail).mapNotNull { m -> kindOf(m)?.let { m to it } }
         val shown = all.takeLast(min(look.world.room, look.busy)); waiting = all.size - shown.size
         for (o in ones) if (!o.leaving && o.sent == 0 && shown.none { it.first.key == o.mail.key }) { o.leaving = true; if (reading == o) reading = null }
         for ((i, p) in shown.withIndex()) {
             val (m, kind) = p; val here = ones.firstOrNull { it.mail.key == m.key && !it.leaving && it.sent == 0 }
             if (here != null && here.kind == kind) { if (here.mail != m) { if (m.lines != here.mail.lines) { notice(here); here.poke = .6f }; here.mail = m; if (reading == here) lay() }; continue }
-            here?.leaving = true; val who = if (demo || m.key.startsWith("sample:")) null else store.person(m.key, look.world.habitat)
+            here?.leaving = true; val who = if (m.key.startsWith("sample:")) null else store.person(m.key, look.world.habitat)
             val s = Swimmer(kind, look.world, wide); if (minute >= 0) s.trees = trees(); val others = ones.filter { !it.leaving && it.sent == 0 }.map { it.swim }; val o = One(m, s); o.ink = who?.ink?.takeIf { it != 0 } ?: kind.ink; o.buzz = who?.buzz == true; o.pace = paced(who?.pace ?: 0); s.from = who?.from ?: 0; s.bent = lens; o.close = when (who?.near ?: if (m.group) -1 else 0) { 1 -> 1.22f; -1 -> .80f; else -> 1f }; s.homeX = wide / 2 + look.atX; s.homeY = look.world.clock.first + look.atY; s.homeW = 2.35f * look.world.clock.second * look.clockSize
             if (started) { s.arrive(others); if (kind == Kind.ANGLER) o.body = 0f; notice(o); if (o.buzz) feel.meet(kind) else feel.arrive(kind); if (look.world.habitat == Habitat.STORM) nextFlash = now + .3f } else s.scatter(others, (i + .7f) / (shown.size + .4f))
             o.flip = s.dir.toFloat(); ones += o
@@ -209,7 +219,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
 
     private fun dismiss(o: One, way: Int) {
         o.sent = way; o.held = false; o.swim.face(way); if (reading == o) reading = null; feel.leave(o.kind); touched = SystemClock.uptimeMillis()
-        if (demo) samples = samples.filter { it.key != o.mail.key } else Inbox.clear(o.mail); wake()
+        if (demo || lent) samples = samples.filter { it.key != o.mail.key } else Inbox.clear(o.mail); wake()
     }
 
     private fun open(o: One?) {
@@ -262,18 +272,15 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         // The great moth and the black hole sink back into the dark while nobody's written, which is most of the time.
         val stirs = if (ones.any { it.sent == 0 && !it.leaving }) 1f else 0f; stir = if (abs(stir - stirs) < .01f) stirs else ease(stir, stirs, dt, .7f)
         // It wanders, too slowly to see, which protects the screen.
-        // Each step is small enough to miss, and it's taken while the minute changes.
-        bottom = ease(bottom, lifted, dt, 7f).let { if (abs(it - lifted) < .3f) lifted else it }
+        // It goes by the moment rather than the minute, so that it's always moving and never hops.
+        mins = System.currentTimeMillis() / 60_000.0
         val home = world.clock; val style = look.style; val (sx, sy) = Roam.scene(look.drift, hole); val low = if (world == World.GALE) 244f else if (world == World.CLOUDS) 350f else TALL; val room = min(low, bottom)
         val under = (if (look.power != Power.OFF && look.power in UNDER) max(24f, home.second * look.clockSize * .20f) else 0f) + (if (alarm.isNotEmpty()) 24f else 0f) + if (look.date && look.dateAt == "under" && look.dateY < 40) 6 + dates.tall(dateZ()) else 0f
         // Small enough to be seen whole above the controls, for as long as they're there.
         val tall = (if (style == Style.STACKED) .72f else .40f) + style.foot; val fits = if (bottom < TALL) ((bottom - 14 - under) / (home.second * look.clockSize * style.fit * tall)).coerceIn(.3f, 1f) else 1f
         val across = home.second * look.clockSize * fits; val z0 = across * style.fit
-        val reach = Roam.time(look.drift, minute, wide / 2 + look.atX, lerp(home.first, 196f, if (look.drift == "all") 0f else high) + look.atY, face.half(style, look.power == Power.ORBIT) * z0, z0 * if (style == Style.STACKED) .72f else .40f, z0 * style.foot + under, wide, room, hole)
-        if (went != minute) { val still = went < 0 || cameX.isNaN(); went = minute; cameX = goX; cameY = goY; wasDx = dx; wasDy = dy; goDx = Roam.x(minute) * sx; goDy = Roam.y(minute) * sy; if (still) { wasDx = goDx; wasDy = goDy; cameX = Float.NaN } }
-        goX = reach.first; goY = reach.second; val step = soft(change); dx = lerp(wasDx, goDx, step); dy = lerp(wasDy, goDy, step)
-        // While it's being changed, it follows your finger instead.
-        val restX = if (cameX.isNaN() || editing) goX else lerp(cameX, goX, step); val restY = if (cameX.isNaN() || editing) goY else lerp(cameY, goY, step)
+        val reach = Roam.time(look.drift, mins, wide / 2 + look.atX, lerp(home.first, 196f, if (look.drift == "all") 0f else high) + look.atY, face.half(style, look.power == Power.ORBIT) * z0, z0 * if (style == Style.STACKED) .72f else .40f, z0 * style.foot + under, wide, room, hole)
+        val restX = reach.first; val restY = reach.second; dx = Roam.x(mins) * sx; dy = Roam.y(mins) * sy; if (world == World.FOREST) trees().let { t -> for (o in ones) o.swim.trees = t }
         val cx = lerp(restX, wide - 78, soft(open)); val cy = lerp(restY, 52f, soft(open)); val size = lerp(across, 52f, soft(open)); clockAt[0] = cx; clockAt[1] = cy; clockAt[2] = size
 
         if (company && look.moving && world.habitat == Habitat.STORM && reading == null && now > nextFlash) { val up = ones.filter { it.sent == 0 && !it.leaving }; turnOf = (turnOf + 1).mod(up.size); strike(up[turnOf]) }
@@ -359,7 +366,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         return ColorMatrixColorFilter(floatArrayOf(r * LUM[0] * 1.7f * m + q, r * LUM[1] * 1.7f * m, r * LUM[2] * 1.7f * m, 0f, 0f, g * LUM[0] * 1.7f * m, g * LUM[1] * 1.7f * m + q, g * LUM[2] * 1.7f * m, 0f, 0f, b * LUM[0] * 1.7f * m, b * LUM[1] * 1.7f * m, b * LUM[2] * 1.7f * m + q, 0f, 0f, 0f, 0f, 0f, 1f, 0f)) }
 
     private val veil = Paint()
-    private fun trees() = Roam.x(minute) * Wood.room(wide) * if (look.drift == "just") .4f else 1f
+    private fun trees() = Roam.x(System.currentTimeMillis() / 60_000.0) * Wood.room(wide) * if (look.drift == "just") .4f else 1f
     /** The trees, whoever's between them, and the light from their eyes on the bark. Names go in and out of the trees with the eyes that they belong to. */
     private fun forest(c: Canvas, dt: Float, cx: Float, cy: Float, level: Float, hue: Int, by: Float, shown: Float, open: Float, burn: Float) {
         if (wood.here) grown = min(1f, grown + dt / 1.6f)
@@ -388,8 +395,10 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         // Moths that have settled only breathe, which doesn't need every frame that the screen has.
         val calm = !settling && reading == null && look.world.habitat == Habitat.MOTH && ones.none { it.swim.flying } && !still
         val p = if (lively) 120 else if (going) (if (calm) min(look.frames, 30) else if (still && !settling && !busy && reading == null) min(look.frames, 60) else look.frames) else 0
-        if (p != pace) { pace = p; if (Build.VERSION.SDK_INT >= 35) requestedFrameRate = if (p == 0) REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE else p.toFloat(); onPace?.invoke(p) }
+        if (p != pace) { pace = p; if (Build.VERSION.SDK_INT >= 35) requestedFrameRate = if (p == 0) REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE else p.toFloat(); onPace?.invoke(if (editing) 120 else p) }
         removeCallbacks(again); var rest = 60_015 - System.currentTimeMillis() % 60_000
+        // One dot at a time.
+        rest = min(rest, Roam.dot(look.drift))
         if (storm && company && look.moving) rest = min(rest, max(30L, ((nextFlash - now) * 1000).toLong()))
         if (look.seconds) rest = min(rest, 1005 - System.currentTimeMillis() % 1000)
         when { p >= 120 -> postInvalidateOnAnimation(); p > 0 -> postDelayed(again, max(1L, 1000L / p - 5)); else -> postDelayed(again, rest) }
@@ -584,7 +593,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
             val z = dateZ(); val half = dates.half(z, look.dateFace); val tall = dates.tall(z); val ink = blend(if (look.dateInk <= 1 && look.dateInk >= 0) hue else if (look.dateInk == 2) SOFT_WHITE else look.dateInk, hue, night)
             val px: Float; val py: Float
             if (at == "under" || at == "above") { px = x; py = if (at == "under") below else y - size * style.fit * (if (style == Style.STACKED) .82f else if (style == Style.DAY) .64f else .46f) - tall - 4; if (at == "under" && near) below += tall + 6 }
-            else { val (mx, my) = if (look.drift == "just") 7f to 5f else if (look.drift == "little") 20f to 11f else 60f to 26f; val rx = (Roam.x(minute + 37) + 1) * mx; val ry = (Roam.y(minute + 19) + 1) * my; px = if (at[1] == 'l') 26 + half + rx else wide - 26 - half - rx; py = if (at[0] == 't') 18 + ry else TALL - 18 - tall - ry }
+            else { val (mx, my) = if (look.drift == "just") 7f to 5f else if (look.drift == "little") 20f to 11f else 60f to 26f; val rx = (Roam.x(mins + 37) + 1) * mx; val ry = (Roam.y(mins + 19) + 1) * my; px = if (at[1] == 'l') 26 + half + rx else wide - 26 - half - rx; py = if (at[0] == 't') 18 + ry else TALL - 18 - tall - ry }
             val inX = min(half + 6, wide / 2); dates.draw(c, (px + look.dateX).coerceIn(inX, wide - inX), (py + look.dateY).coerceIn(5f, max(5f, bottom - tall - 5)), z, look.dateFace, ink, k * .84f)
         }
         if (alarm.isNotEmpty()) line("Alarm $alarm")
@@ -679,7 +688,7 @@ class NightView(context: Context, private val demo: Boolean = false) : View(cont
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; wasX = store.atX; wasY = store.atY; wasDX = store.dateX; wasDY = store.dateY; pinched = false; moved = 0; val px = e.x / K; val py = e.y / K; onDate = look.date && dates.box.let { px > it.left - 18 && px < it.right + 18 && py > it.top - 12 && py < it.bottom + 14 } }
             MotionEvent.ACTION_POINTER_DOWN -> { spread = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)); wasSize = if (onDate) store.dateSize else store.clockSize; pinched = true; moving(true) }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (moved != 0 || pinched) moving(false)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (moved != 0 || pinched) moving(false) else if (e.actionMasked == MotionEvent.ACTION_UP && hypot(e.x - downX, e.y - downY) <= slop) { feel.tick(); onDone?.invoke() }
             MotionEvent.ACTION_MOVE -> if (pinched) { if (e.pointerCount > 1 && spread > 0) (wasSize * hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)) / spread).toInt().let { if (onDate) it.coerceIn(60, 300).let { v -> if (v != store.dateSize) store.dateSize = v } else it.coerceIn(50, 170).let { v -> if (v != store.clockSize) store.clockSize = v } } } else if (onDate && (moved != 0 || hypot(e.x - downX, e.y - downY) > slop)) {
                 if (moved == 0) moving(true); moved = 1; val x = (wasDX + (e.x - downX) / K).toInt().coerceIn(-900, 900).let { if (abs(it) < 9) 0 else it }; val y = (wasDY + (e.y - downY) / K).toInt().coerceIn(-400, 400).let { if (abs(it) < 7) 0 else it }
                 if (x != store.dateX || y != store.dateY) { if (x == 0 && store.dateX != 0 || y == 0 && store.dateY != 0) feel.edge(); store.dateX = x; store.dateY = y }

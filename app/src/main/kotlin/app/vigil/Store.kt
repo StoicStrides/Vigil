@@ -16,7 +16,7 @@ class Look(s: Store) {
     val style = Style.of(s.style); val power = Power.of(s.power); val powerWhen = s.powerWhen; val turn = s.turn; val atX = s.atX.toFloat(); val atY = s.atY.toFloat(); val alarm = s.alarm; val seconds = s.seconds
     /** Anyone's own colour, unless it's been changed: 0 is their own, 1 is the clock's, and anything else is a colour. */
     val nameInk = s.nameInk; val textInk = s.textInk; val textSize = s.textSize / 100f
-    val dated = Dated.of(s.dateStyle); val dateAt = s.dateAt; val dateFace = s.dateFace; val dateSize = s.dateSize / 100f; val dateX = s.dateX.toFloat(); val dateY = s.dateY.toFloat(); val dateInk = s.dateInk; val drift = s.drift; val idle = s.idle
+    val dated = Dated.of(s.dateStyle); val dateAt = s.dateAt; val dateFace = s.dateFace; val dateSize = s.dateSize / 100f; val dateX = s.dateX.toFloat(); val dateY = s.dateY.toFloat(); val dateInk = s.dateInk; val drift = s.drift; val idle = s.idle; val full = s.full.coerceIn(50, 100) / 100f
     val busy = s.busy; val realMoon = s.realMoon
     val bend = s.bend; val meteors = s.meteors; val surge = s.surge; val wake = s.wake; val daylight = s.daylight
     val namesOnly = s.namesOnly; val night = s.night; val nightColour = s.nightColour; val nightLevel = s.nightLevel / 100f; val nightShow = s.nightShow
@@ -76,6 +76,8 @@ class Store private constructor(private val prefs: SharedPreferences) {
     var drift by text("drift", "little")             // just, little, far, all
     /** Whether the small movements carry on when nobody's written: the light on the charging line, the water and so on. */
     var idle by text("idle", "rest")                 // rest, charging, always
+    /** How full counts as full, for a phone that's told to stop before it gets there. */
+    var full by number("full", 100)
     /** What happens to the phone's own notices about charging. */
     var chargeNotice by text("chargeNotice", "hide")       // show, hide, clear
 
