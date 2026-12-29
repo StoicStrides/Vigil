@@ -3,7 +3,7 @@ param([string]$Msi, [string]$Old, [string]$Setup)
 $ErrorActionPreference = 'Stop'; $bad = @()
 $exe = "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe"; $home_ = "$env:LOCALAPPDATA\Vigil"; $file = "$home_\settings.txt"; $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 function Installer($how, $what) { $p = Start-Process msiexec -ArgumentList "$how `"$what`" /qn /l*v install.log" -Wait -PassThru; if ($p.ExitCode) { Get-Content install.log -Tail 40; throw "$how failed: $($p.ExitCode)" } }
-function Check($ok, $what) { if ($ok) { "ok  $what" } else { "NOT $what"; $script:bad += $what } }
+function Check($ok, $what) { if ($ok) { "ok  $what" } else { "NOT $what"; $script:bad += $what; if (Test-Path $file) { Get-Content $file | ForEach-Object { "    $_" } } } }
 function Kept($what) { ([regex]::Match((Get-Content $file -Raw), "(?m)^$what=(.*?)\s*$")).Groups[1].Value }
 function Backups { @(Get-ChildItem "$home_\backups\*.vigil" -ErrorAction SilentlyContinue) }
 
@@ -34,9 +34,10 @@ if ($Old -and (Test-Path $Old)) {
   Start-Process $exe -ArgumentList '--check', "$PWD\old.txt", 6 -Wait
   Installer '/i' $Msi; $now = (Get-Item $exe).VersionInfo.ProductVersion; "Upgraded from $was to $now"
   Check ($was -ne $now) 'the new version took the place of the old one'
-  Check (@(Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'Vigil').Count -eq 1) 'there is only one Vigil installed'
+  $i = New-Object -ComObject WindowsInstaller.Installer; $all = @($i.GetType().InvokeMember('RelatedProducts', 'GetProperty', $null, $i, @('{7A3E0C52-9D0B-4C5E-8E0F-1B6A54D2C9F4}'))); "Windows has: $($all -join ', ')"
+  Check ($all.Count -eq 1) 'there is only one Vigil installed'
   Start-Process $exe -ArgumentList '--check', "$PWD\new.txt", 6 -Wait; Get-Content new.txt
-  Check ((Kept 'scene') -eq 'koi' -and (Kept 'own:koi') -eq 'serif,tide,57,-99,400,120' -and (Kept 'colours:koi') -eq 'ff0000,00ff00' -and (Kept 'nightLevel') -eq '33' -and (Kept 'screen') -eq '65' -and (Kept 'look') -match '^Dusk\t22\t' -and (Kept 'who') -match 'Alex.*whale') 'every setting was kept'
+  Check ((Kept 'scene') -eq 'koi' -and (Kept 'own:koi') -eq 'serif,tide,57,-99,400,120' -and (Kept 'colours:koi') -eq 'ff0000,00ff00' -and (Kept 'nightLevel') -eq '33' -and (Kept 'screen') -eq '65' -and (Kept 'look') -match '^Dusk\t22\t' -and (Get-Content $file -Raw) -match '(?m)^who=a\|Alex\tAlex\t.*\twhale') 'every setting was kept'
 } else { "NOTE: the last version isn't here to upgrade from"; Installer '/i' $Msi; [IO.File]::WriteAllText($file, "scene=koi`nnightLevel=33`nscreen=65`nidle=5`n") }
 Check ((Get-ItemProperty $run -ErrorAction SilentlyContinue).Vigil) 'it starts with Windows when it waits to be needed' ; Start-Process $exe -ArgumentList '--check', "$PWD\x.txt", 4 -Wait
 Check (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Vigil.lnk") "it's in the Start menu"
@@ -57,7 +58,7 @@ $b = (Backups)[0].FullName; Copy-Item $b "$PWD\Mine.vigil"; Invoke-Item "$PWD\Mi
 Check (@(Get-Process Vigil).Count -eq 1) "there's only ever one running"
 [Keys]::Press($TAB, $TAB, $TAB, $ENTER); Start-Sleep 3
 Check ((Kept 'scene') -eq 'koi' -and (Kept 'nightLevel') -eq '33') 'a backup puts back what there was'
-if ($was) { Check ((Kept 'own:koi') -eq 'serif,tide,57,-99,400,120' -and (Kept 'colours:koi') -eq 'ff0000,00ff00' -and (Kept 'look') -match '^Dusk\t22\t' -and (Kept 'who') -match 'Alex.*whale') 'exactly as it was' }
+if ($was) { Check ((Kept 'own:koi') -eq 'serif,tide,57,-99,400,120' -and (Kept 'colours:koi') -eq 'ff0000,00ff00' -and (Kept 'look') -match '^Dusk\t22\t' -and (Get-Content $file -Raw) -match '(?m)^who=a\|Alex\tAlex\t.*\twhale') 'exactly as it was' }
 
 # Something that isn't one changes nothing.
 Set-Content "$PWD\Not one.vigil" 'hello'; Invoke-Item "$PWD\Not one.vigil"; Start-Sleep 4; [Keys]::Press($TAB, $ENTER, $ESC); Start-Sleep 2
