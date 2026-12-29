@@ -32,7 +32,7 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
     val sky = NightView(context, demo)
     private val feel = Feel(context)
     private val strip = LinearLayout(context).apply { gravity = Gravity.CENTER; visibility = GONE }
-    private val edit = Edit(context, store, feel, settings) { change(false) }
+    private val edit = Edit(context, store, feel, settings, { change(false) }) { sky.lift(it) }.also { e -> sky.onMove = e::hush }
     private val inside = FrameLayout(context)
     private val sensors = context.getSystemService(SensorManager::class.java)
     private var seen = 0f; private var lux = -1f; private val settle = Runnable { judge() }; private var darkSince = 0L; private var lightSince = 0L; private var quarter = 90f
@@ -104,7 +104,7 @@ class ClockScreen(context: Context, private val window: Window, demo: Boolean, p
         shine()
     }
 
-    fun stop() { change(false); sensors.unregisterListener(this); removeCallbacks(settle); runCatching { context.unregisterReceiver(battery) }; Session.end(store) }
+    fun stop() { change(false); Backups.daily(context); sensors.unregisterListener(this); removeCallbacks(settle); runCatching { context.unregisterReceiver(battery) }; Session.end(store) }
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) {

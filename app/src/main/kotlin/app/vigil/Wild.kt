@@ -1,7 +1,6 @@
 package app.vigil
 
 import android.content.res.AssetManager
-import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
@@ -15,6 +14,7 @@ import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -53,10 +53,10 @@ class Wild(private val assets: AssetManager, private val ready: () -> Unit) {
     }
 
     /** The great moth itself, with the same scale. */
-    fun great(c: Canvas, breath: Float, z: Float, wings: Paint, body: Paint) {
+    fun great(c: Canvas, soft: Soft, breath: Float, z: Float, wings: FloatArray, body: FloatArray) {
         val w = get("moth/great_wing", 116 * z) ?: return; val b = get("moth/great_body", 62 * z) ?: return
-        for (s in SIDES) { c.save(); c.scale(s * breath, 1f); box.set(-3f, -86f, 113f, 106f); c.drawBitmap(w, null, box, wings); c.restore() }
-        box.set(-31f, -44f, 31f, 61.8f); c.drawBitmap(b, null, box, body)
+        for (s in SIDES) { c.save(); c.scale(s * breath, 1f); box.set(-3f, -86f, 113f, 106f); soft.draw(c, w, box, wings, 1f, z * K); c.restore() }
+        box.set(-31f, -44f, 31f, 61.8f); soft.draw(c, b, box, body, 1f, z * K)
     }
 
     /** An eye on its wing, lit up. [seen] is 0 while it's asleep. */
@@ -93,12 +93,11 @@ class Wild(private val assets: AssetManager, private val ready: () -> Unit) {
 
     // The storm
 
-    private val flash = Paint(Paint.FILTER_BITMAP_FLAG).apply { blendMode = BlendMode.PLUS }; private val tint = ColorMatrix(); private var tinted = 0; private val bolt = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }; private val path = Path()
+    private val rows = FloatArray(9); private val bolt = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }; private val path = Path()
     /** Lights up the clouds from inside, with whatever's in them at [x]. */
-    fun storm(c: Canvas, name: String, x: Float, ink: Int, power: Float) {
-        val b = loaded[name]?.at(1e6f) ?: return; if (power < .01f) return
-        if (tinted != ink) { tinted = ink; tint.setScale(lerp(Color.red(ink) / 255f, 1f, .10f), lerp(Color.green(ink) / 255f, 1f, .10f), lerp(Color.blue(ink) / 255f, 1f, .10f), 1f); flash.colorFilter = ColorMatrixColorFilter(tint) }
-        flash.alpha = (power.coerceAtMost(1f) * 255).toInt(); box.set(x - 710, 0f, x + 690, TALL); c.drawBitmap(b, null, box, flash)
+    fun storm(c: Canvas, soft: Soft, name: String, x: Float, ink: Int, power: Float) {
+        val b = loaded[name]?.at(1e6f) ?: return; rows[0] = lerp(Color.red(ink) / 255f, 1f, .10f); rows[4] = lerp(Color.green(ink) / 255f, 1f, .10f); rows[8] = lerp(Color.blue(ink) / 255f, 1f, .10f)
+        box.set(x - 710, 0f, x + 690, TALL); soft.draw(c, b, box, rows, power.coerceAtMost(1f), K, SQUEEZED, true)
     }
     /** A crooked line from the clouds to the water, with a few that don't get there. */
     fun bolt(c: Canvas, x: Float, seed: Int, ink: Int, a: Float) {
@@ -125,10 +124,12 @@ class Wild(private val assets: AssetManager, private val ready: () -> Unit) {
             t < .16f -> ease(t / .16f) * .62f
             t < .42f -> lerp(.62f, .36f, ease((t - .16f) / .26f))
             t < .68f -> lerp(.36f, 1f, ease((t - .42f) / .26f))
-            else -> exp(-(t - .68f) * .85f)
+            else -> max(0f, exp(-(t - .68f) * .85f) * 1.004f - .004f)
         }
         private fun ease(v: Float) = unit(v).let { it * it * (3 - 2 * it) }
         /** How long until there's nothing left of a flash. */
-        const val DARK = 6.2f
+        const val DARK = 7.3f
+        /** The pictures of storms keep more of what's dark than of what's bright. This is how to get the light back. */
+        private const val SQUEEZED = 1.6667f
     }
 }

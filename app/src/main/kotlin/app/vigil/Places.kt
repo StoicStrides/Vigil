@@ -5,9 +5,14 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.BitmapShader
 import android.graphics.RectF
+import android.graphics.RuntimeShader
+import android.graphics.Shader
 import android.os.Handler
 import android.os.Looper
+import android.util.Half
+import java.nio.ShortBuffer
 import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.max
@@ -16,34 +21,55 @@ import kotlin.math.sin
 /** What's behind everything in the two scenes that have something there: a planet's edge, and a black hole. */
 class Places(private val assets: AssetManager, private val ready: () -> Unit) {
     private var world: World? = null
-    private var pictures: List<Bitmap> = emptyList()
-    private val box = RectF(); private val black = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    private var pictures: List<Bitmap> = emptyList(); private var gas: RuntimeShader? = null
+    private val box = RectF(); private val black = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }; private val lit = Paint()
     private val main = Handler(Looper.getMainLooper())
 
     fun show(w: World) {
         if (w == world) return
-        world = w; pictures = emptyList()
-        val names = when (w) { World.ORBIT -> listOf("orbit_towns", "orbit_air"); World.HOLE -> List(6) { "hole_$it" }; else -> return }
-        thread(name = "scene") { val p = names.map { picture(assets, "scene/$it.webp") }; main.post { if (world == w) { pictures = p; ready() } } }
+        world = w; pictures = emptyList(); gas = null
+        when (w) {
+            World.ORBIT -> thread(name = "scene") { val p = listOf("orbit_towns", "orbit_air").map { picture(assets, "scene/$it.webp") }; main.post { if (world == w) { pictures = p; ready() } } }
+            World.HOLE -> thread(name = "scene") {
+                val glow = picture(assets, "scene/hole_glow.webp"); val streaks = picture(assets, "scene/hole_gas.webp"); val where = where()
+                main.post { if (world == w) { gas = RuntimeShader(Fx.GAS).apply { raw("glow", glow); raw("where", where); raw("gas", streaks, Shader.TileMode.REPEAT) }; ready() } }
+            }
+            else -> Unit
+        }
+    }
+    private fun RuntimeShader.raw(name: String, b: Bitmap, across: Shader.TileMode = Shader.TileMode.CLAMP) = setInputBuffer(name, BitmapShader(b, across, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR })
+
+    /** Which part of the disc each point sees. It's kept as the difference from one point to the next, because that packs up small. */
+    private fun where(): Bitmap {
+        val b = assets.open("scene/hole_where.bin").use { it.readBytes() }; val n = ACROSS * DOWN; val out = ShortArray(n * 4)
+        for (j in 0 until 4) for (y in 0 until DOWN) { var v = 0; for (x in 0 until ACROSS) { val i = y * ACROSS + x; v += (b[j * 2 * n + i].toInt() and 255) or (b[(j * 2 + 1) * n + i].toInt() and 255 shl 8); out[i * 4 + j] = Half.toHalf(v.toShort() / 512f) } }
+        val made = Bitmap.createBitmap(ACROSS, DOWN, Bitmap.Config.RGBA_F16); made.copyPixelsFromBuffer(ShortBuffer.wrap(out)); return made.copy(Bitmap.Config.HARDWARE, false)
     }
 
-    /** [plain] is an ordinary paint, and [tint] is one that turns the picture into the clock's colour. */
-    fun draw(c: Canvas, wide: Float, t: Float, dx: Float, dy: Float, level: Float, alpha: Float, flipped: Boolean, cities: Float, plain: Paint, tint: Paint) {
-        if (pictures.isEmpty() || alpha < .01f) return
+    /** [towns] is how to colour a picture of the scene, and [glass] how to turn one that's only light into the clock's colour. */
+    fun draw(c: Canvas, soft: Soft, K: Float, wide: Float, t: Float, dx: Float, dy: Float, level: Float, alpha: Float, flipped: Boolean, cities: Float, towns: FloatArray, glass: FloatArray) {
+        if (alpha < .002f) return
         if (world == World.ORBIT) {
+            if (pictures.isEmpty()) return
             val w = max(1000f, wide + 104); val h = w * .124f; box.set((wide - w) / 2 + dx, 284 + dy * .4f, (wide + w) / 2 + dx, 284 + dy * .4f + h)
             val r = w; c.drawCircle((wide) / 2 + dx, box.top + w * .008f + r, r, black)
             // The lights come on as it gets dark, and the air is brighter while it isn't.
-            plain.alpha = (alpha * lerp(.10f, 1f, cities) * lerp(.5f, .85f, level) * 255).toInt(); c.drawBitmap(pictures[0], null, box, plain)
-            tint.alpha = (alpha * lerp(1f, .86f, cities) * lerp(.45f, 1f, level) * 255).toInt(); c.drawBitmap(pictures[1], null, box, tint)
-        } else {
+            soft.draw(c, pictures[0], box, towns, alpha * lerp(.10f, 1f, cities) * lerp(.5f, .85f, level), K)
+            soft.draw(c, pictures[1], box, glass, alpha * lerp(1f, .86f, cities) * lerp(.45f, 1f, level), K)
+        } else if (world == World.HOLE) {
+            val s = gas ?: return; val x = wide / 2 + dx; val y = 192 + dy
             // Anything that passes behind it is gone.
-            val x = wide / 2 + dx; val y = 192 + dy; black.alpha = 255; if (alpha > .5f) c.drawCircle(x, y, 114f, black)
-            c.save(); if (flipped) c.scale(-1f, 1f, x, y); box.set(x - 389.4f, y - 224.2f, x + 389.4f, y + 224.2f); val f = (t / 3.2f).mod(6f); val i = f.toInt(); val k = f - i; val a = alpha * lerp(.34f, .80f, level) * 255
-            tint.alpha = a.toInt(); c.drawBitmap(pictures[i], null, box, tint); if (k > .02f) { tint.alpha = (a * k).toInt(); c.drawBitmap(pictures[(i + 1) % 6], null, box, tint) }
-            c.restore()
+            if (alpha > .5f) c.drawCircle(x, y, 114f, black)
+            if (!c.isHardwareAccelerated) return
+            c.save(); if (flipped) c.scale(-1f, 1f, x, y); box.set(x - 389.4f, y - 224.2f, x + 389.4f, y + 224.2f)
+            s.setFloatUniform("at", box.left, box.top); s.setFloatUniform("zoom", 1.18f); s.setFloatUniform("K", K); s.setFloatUniform("t", t); s.setFloatUniform("alpha", alpha * lerp(.34f, .80f, level))
+            s.setFloatUniform("hue", glass[0], glass[3], glass[6]); s.setFloatUniform("white", glass[1], glass[4], glass[7]); s.setFloatUniform("turn", (t * 60).mod(61f).toInt() * 5.588238f); lit.shader = s; c.drawRect(box, lit); c.restore()
         }
     }
+
+    companion object { private const val ACROSS = 990; private const val DOWN = 570
+        /** After this long the gas is back where it began. */
+        const val ROUND = 1152f }
 }
 
 /** The animals in the forest. Until one steps forward, there's nothing to see but its eyes. */

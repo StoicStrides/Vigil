@@ -111,13 +111,29 @@ object Roam {
     private const val ACROSS = 101L; private const val DOWN = 67L
     private fun there(minute: Long, of: Long) = 4 * abs(minute.mod(of) / of.toFloat() - .5f) - 1
     /** From -1 to 1. */
-    fun x(minute: Long) = there(minute, ACROSS)
-    fun y(minute: Long) = there(minute, DOWN)
+    fun x(minute: Long, of: Long = ACROSS) = there(minute, of)
+    fun y(minute: Long, of: Long = DOWN) = there(minute, of)
     /** Which way round to hang a picture that's always brighter on one side. It changes from one day to the next. */
     fun flipped(minute: Long) = (minute / 1440).mod(2L) == 1L
+
+    /** How far everything besides the time goes, across and down. "just" is enough for the thickest line to clear where it was. */
+    fun scene(drift: String, hole: Boolean) = if (drift == "just") 15f to 10f else if (hole) 40f to 18f else 48f to 22f
+
+    /**
+     * Where the time goes. [x] and [y] are where it would be if it kept still, [half], [up] and [down] are how far it
+     * reaches, and it stays inside [wide] and [low]. The further it goes, the longer it takes, so that it never jumps.
+     */
+    fun time(drift: String, minute: Long, x: Float, y: Float, half: Float, up: Float, down: Float, wide: Float, low: Float, hole: Boolean): Pair<Float, Float> {
+        val left = min(half + 12, wide / 2); val right = max(wide - half - 12, wide / 2); val top = min(up + 10, (low + up - down) / 2); val bottom = max(low - down - 6, top)
+        if (drift == "all") return lerp(left, right, x(minute, 607) / 2 + .5f) to lerp(top, bottom, y(minute, 331) / 2 + .5f)
+        if (drift == "far") return (x + 125 * x(minute, 251)).coerceIn(left, right) to (y + 54 * y(minute, 157)).coerceIn(top, bottom)
+        val (a, d) = scene(drift, hole); return (x + a * x(minute)).coerceIn(min(90f, left), max(wide - 90, right)) to (y + d * y(minute)).coerceIn(48f, max(48f, min(low - 50, low - down - 6)))
+    }
 }
 
 /** Where a moth can hold on, as parts of how wide the time is. */
+/** Whole turns of everything that sways, so that starting again doesn't show. */
+private const val WHOLE = 628.31853f
 private val PAST = listOf(262f, 122f, 200f)
 private val PERCHES = listOf(-.50f to -.13f, .17f to .19f, .47f to -.16f, -.17f to .17f, -.16f to -.20f, .51f to .14f, .17f to -.19f, -.49f to .19f)
 
@@ -263,14 +279,14 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
     fun gone() = if (wild) false else when (kind) { Kind.JELLY -> y < -kind.down * size - 4; Kind.OWL, Kind.OTHER -> false; else -> if (dir > 0) x > wide + kind.back * size + 4 else x < -kind.back * size - 4 }
 
     fun step(dt: Float, speed: Float, others: List<Swimmer>) {
-        t += dt * lerp(1f, speed, .5f); if (wild) { roam(dt, speed, others); return }
+        t += dt * lerp(1f, speed, .5f); if (wild) { if (t > 6000) t -= WHOLE; if (sway > 6000) sway -= WHOLE; if (beat > 6000) beat -= WHOLE; roam(dt, speed, others); return }
         val inside = when (kind) { Kind.JELLY -> y < TALL - kind.down * size * .55f; Kind.OWL, Kind.OTHER -> true; else -> if (dir > 0) x > kind.front * size * .8f + 12 else x < wide - kind.front * size * .8f - 12 }
         if (inside) hurry = max(0f, hurry - dt * .55f)
         if (kind.habitat == Habitat.WOOD) live(dt, others)
         move(dt * speed)
         // Even the slowest of them comes in briskly, so that you notice.
         if (kind == Kind.JELLY) y -= dt * 42 * hurry else if (!kind.still) x += dir * dt * 58 * hurry
-        if (gone()) { laps++; choose(others); start() }
+        if (gone()) { laps++; if (t > 6000) t %= 100f; choose(others); start() }
     }
 
     /** Turns to face the way it's being sent. */
@@ -290,7 +306,7 @@ class Swimmer(val kind: Kind, val world: World, private val wide: Float, private
         eyes(dt)
         if (kind.still) {
             left -= dt; if (left < 0 && hiding == 0f) hiding = .01f
-            if (hiding > 0) { hiding += dt; if (hiding > .8f && left < 0) { laps++; perch(others) }; if (hiding > 2.2f) hiding = 0f }
+            if (hiding > 0) { hiding += dt; if (hiding > .8f && left < 0) { laps++; if (t > 6000) t %= 100f; perch(others) }; if (hiding > 2.2f) hiding = 0f }
             return
         }
         staring -= dt; dash = max(0f, dash - dt)

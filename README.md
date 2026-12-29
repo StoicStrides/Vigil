@@ -22,6 +22,12 @@ Everyone who writes to you becomes something that's always the same for them: an
 
 Hold your finger on the clock and everything about it can be changed while you watch: thirteen kinds of clock, eleven ways to show the battery, how the minute changes, the colours of the time, the names and the messages, and what each scene does. Drag the time to move it and pinch to size it. Every scene remembers its own. Whole set-ups can be saved as looks, swiped between, or put on at a time of day. Everyone who writes to you can have their own creature, colour, distance, speed, side and buzz.
 
+## On more than one device
+
+**Send it**, under Your set-up, puts your scenes, clocks, colours, looks and people into one small `.vigil` file for another app, such as [Filex](https://github.com/StoicStrides/Filex), to carry. Opening it on the other device asks first, and keeps a copy of what was there. It's plain text that you can read, it never has any messages in it, and Vigil still can't connect to anything itself. What's about one device, such as its brightness, or private, such as showing names only, stays on that device.
+
+Vigil keeps a backup of the whole set-up each day that something's changed, and before anything replaces it. The newest 20 stay inside the app. If you choose a folder, it puts one a day there too, which survives uninstalling.
+
 ## Privacy
 
 Vigil can see every notification, so it can't tell anyone about them:

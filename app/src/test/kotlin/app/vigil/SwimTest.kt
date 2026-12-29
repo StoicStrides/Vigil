@@ -151,4 +151,13 @@ class SwimTest {
             val world = if (kind == Kind.LUNA) World.MOTHS else world(kind); val one = Swimmer(kind, world, wide, Random(seed)); one.from = side; one.arrive(emptyList()); assertTrue("$kind from $side: ${one.x}", (one.x < wide / 2) == (side < 0))
         }
     }
+
+    @Test fun daysOfItDontMakeAnythingJump() {
+        // Three days of a fish, a moth and a whale, in long steps, and then looked at closely.
+        for ((kind, world) in listOf(Kind.KOHAKU to World.KOI, Kind.LUNA to World.MOTHS, Kind.WHALE to World.OCEAN)) {
+            val one = Swimmer(kind, world, wide, Random(5)); val l = listOf(one); one.arrive(emptyList()); repeat(3 * 86400 * 5) { one.step(.2f, 1f, l) }
+            var still = 0; var x = one.x; var y = one.y; var far = 0f; repeat(120 * 60) { one.step(1 / 120f, 1f, l); val d = kotlin.math.hypot(one.x - x, one.y - y); if (d < 60) far = maxOf(far, d); if (d == 0f && !(kind == Kind.LUNA && !one.flying)) still++; x = one.x; y = one.y }
+            assertTrue("$kind stops and starts: $still", still < 120); assertTrue("$kind jumps $far", far < 3f)
+        }
+    }
 }

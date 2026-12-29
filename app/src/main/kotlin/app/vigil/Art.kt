@@ -23,12 +23,18 @@ fun picture(assets: AssetManager, path: String): Bitmap =
     assets.open(path).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.HARDWARE })!! }
 
 /** A picture with fine detail at several sizes, so that whatever size it's shown, its hairs and veins stay smooth instead of sparkling. */
-class Fine(assets: AssetManager, path: String, fewer: Boolean) {
+class Fine(assets: AssetManager, path: String, grey: Boolean) {
     private val all: List<Bitmap>; val shape: Float
     init {
-        var b = assets.open(path).use { BitmapFactory.decodeStream(it)!! }; shape = b.height / b.width.toFloat(); val l = mutableListOf(b.copy(Bitmap.Config.HARDWARE, false))
-        if (!fewer) while (b.width > 180) { b = Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true); l += b.copy(Bitmap.Config.HARDWARE, false) }
+        var b = assets.open(path).use { BitmapFactory.decodeStream(it)!! }; shape = b.height / b.width.toFloat(); val l = mutableListOf(if (grey) grey(b) else b.copy(Bitmap.Config.HARDWARE, false))
+        if (!grey) while (b.width > 180) { b = Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true); l += b.copy(Bitmap.Config.HARDWARE, false) }
         all = l
+    }
+    /** A picture that's only light and dark takes a quarter of the space. */
+    private fun grey(b: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(b.width, b.height, Bitmap.Config.ALPHA_8); val row = out.rowBytes; val all = ByteArray(row * b.height); val line = IntArray(b.width)
+        for (y in 0 until b.height) { b.getPixels(line, 0, b.width, 0, y, b.width, 1); for (x in line.indices) all[y * row + x] = (line[x] shr 8).toByte() }
+        out.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(all)); b.recycle(); return out
     }
     /** The one to use for something this many pixels across. */
     fun at(across: Float): Bitmap { var n = 0; while (n + 1 < all.size && all[n + 1].width >= across * .96f) n++; return all[n] }

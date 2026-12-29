@@ -82,14 +82,15 @@ BODY = { # the thorax, the tail, the head, bands on the tail, how fat, how long,
 def body(k):
     thorax, tail, head, band, fat, long, comb = BODY[k]; Z = 2; w, h = int(.62 * S) * Z, int(1.06 * S) * Z; c = np.zeros((h, w, 4), np.float32); ox, oy = w / 2, .44 * S * Z; u = S * Z; R = np.random.default_rng(len(k))
     im = np.zeros((h, w, 4), np.uint8); P = lambda x, y: (int((ox + x * u) * 16), int((oy + y * u) * 16)); ink = lambda q, a=1.: tuple(float(v) for v in (np.clip(q, 0, 1) * 255)[::-1]) + (255. * a,)
-    def line(a, b, col, t=1): cv2.line(im, P(*a), P(*b), ink(col), t, cv2.LINE_AA, 4)
+    def line(a, b, col, t=1): cv2.line(im, P(*a), P(*b), ink(col), max(t, round(t * S / 1600)) if t > 1 else 1, cv2.LINE_AA, 4)
     for s in (-1, 1): # antennae
         x, y, a = s * .018, -.172, -np.pi / 2 + s * .62; col = C({'death': 'cbb68e', 'hawk': 'e0b8b4', 'tiger': 'e8dcc6'}.get(k, 'b08a50'))
         for i in range(34):
             q = i / 34; nx, ny = x + np.cos(a) * .0062, y + np.sin(a) * .0062; line((x, y), (nx, ny), col * .9, 5 if not comb else 3)
-            if comb: l = .050 * np.sin(np.pi * min(1, q * 1.02 + .06)) ** .7; [line((x, y), (x + np.cos(a + z * 1.0) * l, y + np.sin(a + z * 1.0) * l), col * (.62 + .3 * R.random()), 1) for z in (-1, 1) for _ in (0, 1)]
+            if comb: l = .050 * np.sin(np.pi * min(1, q * 1.02 + .06)) ** .7; [line((x, y), (x + np.cos(a + z * 1.0) * l, y + np.sin(a + z * 1.0) * l), col * (.62 + .3 * R.random()), 1 if S < 2400 else 2) for z in (-1, 1) for _ in (0, 1)]
             x, y = nx, ny; a += s * (.018 if comb else .012)
     def fur(cx, cy, rx, ry, n, colour, l, down=1.):
+        n = int(n * max(1, S / 1600)) # finer hairs, so more of them
         p = R.uniform(-1, 1, (n * 2, 2)); p = p[(p ** 2).sum(1) < 1][:n]; p = p[np.argsort(-p[:, 1] * down)]
         for x, y in p:
             z = np.sqrt(max(0, 1 - x * x - y * y)); lit = .34 + .85 * max(0, -.45 * y * .8 + .75 * z - .18 * x) ; b = colour(x, y) * lit * R.uniform(.62, 1.25); a = np.arctan2(y * .5 + down * .9, x * 1.1) + R.normal(0, .22); q = l * R.uniform(.6, 1.2); sx, sy = cx + x * rx, cy + y * ry; line((sx, sy), (sx + np.cos(a) * q, sy + np.sin(a) * q), b, 1 if R.random() < .6 else 2)
@@ -117,8 +118,8 @@ OUT = os.environ.get('OUT', 'out'); NAME = os.environ.get('NAME', '')
 if __name__ == "__main__":
     sheet = []
     for i, k in enumerate(sys.argv[1:] or MAKE):
-        (h, c), (f, d) = MAKE[k](); c = finish(h, c, i * 10 + 100); d = finish(f, d, i * 10 + 105); shade = cv2.GaussianBlur(f.mask.astype(np.float32), (0, 0), 7); shade = np.roll(shade, 6, 0) * (1 - f.mask); c = c * (1 - .55 * shade[..., None]); fringe = lambda w: 1
-        a = 1 - (1 - h.mask) * (1 - f.mask); col = (c * h.mask[..., None] * (1 - f.mask[..., None]) + d * f.mask[..., None]) / np.maximum(a, 1e-3)[..., None]; wing = np.dstack([col[..., ::-1], a]); b = body(k); q = lambda v: (np.clip(v, 0, 1) * 255 + .5).astype(np.uint8)
+        (h, c), (f, d) = MAKE[k](); c = finish(h, c, i * 10 + 100); d = finish(f, d, i * 10 + 105); big = max(1, S / 1600); shade = cv2.GaussianBlur(f.mask.astype(np.float32), (0, 0), 7 * big); shade = np.roll(shade, round(6 * big), 0) * (1 - f.mask); c = c * (1 - .55 * shade[..., None]); fringe = lambda w: 1
+        a = 1 - (1 - h.mask) * (1 - f.mask); col = (c * h.mask[..., None] * (1 - f.mask[..., None]) + d * f.mask[..., None]) / np.maximum(a, 1e-3)[..., None]; wing = np.dstack([col[..., ::-1], a]); b = np.zeros((2, 2, 4)) if os.environ.get('NOBODY') else body(k); q = lambda v: (np.clip(v, 0, 1) * 255 + .5).astype(np.uint8)
         cv2.imwrite(f'{OUT}/{NAME or k}_wing.webp', q(wing), [cv2.IMWRITE_WEBP_QUALITY, 90]); cv2.imwrite(f'{OUT}/{NAME or k}_body.webp', q(b), [cv2.IMWRITE_WEBP_QUALITY, 92])
         if CROP or S > 700: print(k, wing.shape); continue
         P = np.zeros((H, int(2.3 * S), 3)); cx = P.shape[1] // 2; o = cx + int(X0 * S); s = P[:, o:o + W]; s[:] = s * (1 - a[..., None]) + wing[..., :3] * a[..., None]; m = P[:, ::-1][:, o:o + W]; m[:] = m * (1 - a[..., None]) + wing[..., :3] * a[..., None]; x, y = cx - b.shape[1] // 2, int((-Y0 - .44) * S); t = P[y:y + b.shape[0], x:x + b.shape[1]]; bb = b[:t.shape[0]]; t[:] = t * (1 - bb[..., 3:]) + bb[..., :3] * bb[..., 3:]; sheet.append(q(P))
