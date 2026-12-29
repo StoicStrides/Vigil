@@ -258,7 +258,9 @@ pub fn time(c: &mut dyn Paper, at: &Place, f: &Shown) {
             write(c, at, f, &bits, y + z * 0.1, z * 1.4, 0.);
         }
         Style::Roman => {
-            let text = format!("{}  ·  {}", roman((h + 11) % 12 + 1), roman(m));
+            let hour = roman((h + 11) % 12 + 1);
+            // On the hour it's only the hour.
+            let text = if m == 0 { hour } else { format!("{hour}  ·  {}", roman(m)) };
             write(c, at, f, &[bit(text, x, y + z * 0.24, z * 0.74, Font::Serif)], y, z * 0.74, 0.);
         }
         Style::Orbits => {

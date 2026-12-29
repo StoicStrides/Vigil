@@ -145,8 +145,11 @@ impl Date<'_> {
         // Dim, but not see-through, with a dark edge, so that whatever passes behind can be told from it.
         let solid = (k * 3.).min(1.);
         let write = |c: &mut dyn Paper, t: &str, font: Font, size: f32, x: f32, base: f32, k: f32| {
-            let edge = c.outline(t, font, size, 5.);
-            c.card(&edge, at, 0, 9, x - edge.w / 2., base - edge.base, Rgb::BLACK, solid);
+            // The old letters are too fine for one.
+            if font != Font::Serif {
+                let edge = c.outline(t, font, size, 5.);
+                c.card(&edge, at, 0, 9, x - edge.w / 2., base - edge.base, Rgb::BLACK, solid);
+            }
             let card = c.words(t, font, size);
             c.card(&card, at, 0, 9, x - card.w / 2., base - card.base, ink.times((k / solid).min(1.)), solid);
         };

@@ -138,17 +138,32 @@ impl Inbox {
     }
 }
 
+/// Waits for Windows to answer, but not for ever, or one lost question would mean never hearing anything again.
+macro_rules! within {
+    ($ask:expr, $seconds:expr) => {{
+        let asked = $ask;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs($seconds);
+        while asked.Status()?.0 == 0 {
+            if std::time::Instant::now() > until {
+                return Err(E_FAIL.into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        asked.GetResults()?
+    }};
+}
+
 /// Everything that's waiting, or an error if Windows won't say.
 fn read() -> Result<Vec<Note>> {
     let l = UserNotificationListener::Current()?;
     let mut may = l.GetAccessStatus()?;
     if may == UserNotificationListenerAccessStatus::Unspecified {
-        may = l.RequestAccessAsync()?.join()?;
+        may = within!(l.RequestAccessAsync()?, 60);
     }
     if may != UserNotificationListenerAccessStatus::Allowed {
         return Err(E_ACCESSDENIED.into());
     }
-    let all = l.GetNotificationsAsync(NotificationKinds::Toast)?.join()?;
+    let all = within!(l.GetNotificationsAsync(NotificationKinds::Toast)?, 15);
     // One bad one doesn't stop the rest.
     Ok(all.into_iter().filter_map(|n| note(&n).ok()).filter(|n| !n.words.is_empty()).collect())
 }

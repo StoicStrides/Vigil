@@ -32,10 +32,10 @@ const FLAGS: [&str; 16] = [
     "alarm", "seconds", "realMoon", "bend", "meteors", "surge", "wake", "daylight", "date", "moving", "night", "haptics", "buzz", "namesOnly", "silentToo", "autoOpen",
 ];
 #[rustfmt::skip]
-const NUMBERS: [(&str, i32, i32); 17] = [
+const NUMBERS: [(&str, i32, i32); 18] = [
     ("textSize", 80, 140), ("busy", 1, 8), ("moon", 15, 100), ("darkest", 10, 80), ("brightest", 10, 100), ("breath", 4, 30), ("weight", 200, 500), ("clockSize", 50, 170),
     ("atX", -300, 300), ("atY", -150, 170), ("speed", 40, 250), ("nightLux", 1, 60), ("nightLevel", 5, 100), ("screen", 30, 200),
-    ("dateSize", 60, 300), ("dateX", -900, 900), ("dateY", -400, 400),
+    ("full", 50, 100), ("dateSize", 60, 300), ("dateX", -900, 900), ("dateY", -400, 400),
 ];
 const CHOICES: [(&str, &[&str]); 11] = [
     ("pulse", &["always", "arrive", "off"]),
@@ -60,9 +60,9 @@ const EACH: [&str; 17] = [
 /// What's private, or about one device, so it stays behind when the rest goes to another. The second half is what only a
 /// laptop has, which a phone takes no notice of.
 #[rustfmt::skip]
-const OWN: [&str; 22] = [
+const OWN: [&str; 23] = [
     "frames", "screen", "nightLux", "haptics", "buzz", "silentToo", "autoOpen", "namesOnly", "nightShow",
-    "idle", "chargeNotice", "laptopX", "laptopY", "laptopDateX", "laptopDateY", "laptopScreen", "laptopDim", "laptopFrom", "laptopUntil", "laptopAwake", "laptopEase", "laptopIdle",
+    "idle", "chargeNotice", "full", "laptopX", "laptopY", "laptopDateX", "laptopDateY", "laptopScreen", "laptopDim", "laptopFrom", "laptopUntil", "laptopAwake", "laptopEase", "laptopIdle",
 ];
 /// What a look remembers, by the phone's names.
 #[rustfmt::skip]
@@ -427,6 +427,7 @@ impl Look {
             ("nightLevel", n(self.night_level)),
             // What stays here.
             ("idle", t(self.rest.text())),
+            ("full", n(self.full)),
             ("frames", n(self.frames)),
             ("nightLux", n(self.night_lux)),
             ("nightShow", t(self.night_show.text())),
@@ -531,6 +532,7 @@ impl Look {
             ("speed", &mut l.speed),
             ("nightLevel", &mut l.night_level),
             ("nightLux", &mut l.night_lux),
+            ("full", &mut l.full),
             ("frames", &mut l.frames),
             ("laptopScreen", &mut l.screen),
             ("laptopFrom", &mut l.from),
@@ -875,6 +877,7 @@ mod tests {
                 "eyeLight" | "tint" => one("own plain clock"),
                 "nightShow" => one("same names nothing"),
                 "scene" => one("ocean deep orbit hole forest moths great koi marks clouds gale"),
+                "full" => whole(50., 100.),
                 "dateSize" => whole(60., 300.),
                 "dateX" => whole(-900., 900.),
                 "dateY" => whole(-400., 400.),

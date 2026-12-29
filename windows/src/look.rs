@@ -223,6 +223,8 @@ pub struct Look {
     pub date: bool,
     pub drift: Drift,
     pub rest: Rest,
+    /// How full counts as full, for a laptop that's told to stop before it gets there.
+    pub full: i32,
     /// In the forest: how strong the moon is, whether it's tonight's real one, and whether the light from their eyes is
     /// their own colour.
     pub moon: i32,
@@ -272,7 +274,7 @@ impl Default for Look {
     fn default() -> Look {
         Look {
             world: World::Ocean, pulse: Pulse::Arrive, colours: BTreeMap::new(), own: BTreeMap::new(), when: When::Always, turn: Turn::Roll, seconds: false,
-            name_ink: Ink::Theirs, text_ink: Ink::Soft, text_size: 100, busy: 8, darkest: 55, brightest: 100, breath: 8, date: false, drift: Drift::Little, rest: Rest::Rest,
+            name_ink: Ink::Theirs, text_ink: Ink::Soft, text_size: 100, busy: 8, darkest: 55, brightest: 100, breath: 8, date: false, drift: Drift::Little, rest: Rest::Rest, full: 100,
             moon: 50, real_moon: false, own_light: true, daylight: true, bend: true, meteors: true, surge: true, wake: true, moving: true, speed: 100, matching: false, frames: 120, names_only: false,
             dim: Dim::Sensor, night_lux: 8, from: 22, until: 7, night_colour: NIGHT[0].1, night_level: 40, night_show: NightShow::Same,
             screen: 80, awake: Awake::Plugged, ease: true, idle: 0, session: String::new(), who: BTreeMap::new(), looks: vec![], wearing: String::new(), alarm: None, changed: 0, folder: String::new(),
@@ -367,6 +369,7 @@ impl Look {
             }
             "date" => self.date = flag(self.date),
             "drift" => self.drift = Drift::of(v).unwrap_or(self.drift),
+            "full" => self.full = num(self.full, 50, 100),
             "rest" => self.rest = Rest::of(v).unwrap_or(self.rest),
             "moon" => self.moon = num(self.moon, 15, 100),
             "realMoon" => self.real_moon = flag(self.real_moon),
@@ -471,6 +474,7 @@ impl Look {
             ("date", yes(self.date)),
             ("drift", self.drift.text().into()),
             ("rest", self.rest.text().into()),
+            ("full", self.full.to_string()),
             ("moon", self.moon.to_string()),
             ("realMoon", yes(self.real_moon)),
             ("ownLight", yes(self.own_light)),

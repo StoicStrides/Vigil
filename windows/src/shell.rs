@@ -162,6 +162,8 @@ struct Shell {
     edit: Edit,
     /// Nobody was waiting, so there are examples to look at while it's being changed.
     lent: bool,
+    /// When the latest notification that's been seen was sent.
+    newest: Option<i64>,
     top: bool,
     /// Vigil's own backups, and what the pages say about them.
     kept: Vec<Copy>,
@@ -267,6 +269,17 @@ fn today(st: &SYSTEMTIME) -> Today {
         little: say(w!("d MMM")),
         english: ask(LOCALE_SISO639LANGNAME).starts_with("en"),
     }
+}
+
+/// An arrow that can't be seen.
+fn nothing() -> Option<HCURSOR> {
+    thread_local!(static EMPTY: Option<HCURSOR> = unsafe {
+        let (w, h) = (GetSystemMetrics(SM_CXCURSOR).max(32), GetSystemMetrics(SM_CYCURSOR).max(32));
+        let n = (w as usize).div_ceil(16) * 2 * h as usize;
+        let (keep, change) = (vec![0xFFu8; n], vec![0u8; n]);
+        CreateCursor(None, 0, 0, w, h, keep.as_ptr() as _, change.as_ptr() as _).ok()
+    });
+    EMPTY.with(|e| *e)
 }
 
 fn power() -> Power {
@@ -442,6 +455,7 @@ pub fn run(orders: Orders) -> Result<()> {
             panel: Panel::default(),
             edit: Edit::default(),
             lent: false,
+            newest: None,
             top: orders.top,
             kept: vec![],
             said: vec![],
@@ -577,7 +591,7 @@ unsafe extern "system" fn hear(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT
         WM_DPICHANGED | WM_DISPLAYCHANGE => push(Event::Fit),
         WM_SETCURSOR => {
             if POST.with_borrow(|p| p.hidden) {
-                SetCursor(None);
+                SetCursor(nothing());
                 return LRESULT(1);
             }
             return DefWindowProcW(w, m, a, b);
@@ -856,6 +870,8 @@ impl Shell {
         self.daily();
         self.save();
         self.shown = false;
+        self.view.demo = false;
+        self.view.refused = false;
         self.panel = Panel::default();
         self.editing(false);
         self.edit = Edit::default();
@@ -1355,6 +1371,14 @@ impl Shell {
                         let t = self.edit.hands.lift(&look, now);
                         self.edit.then(t, &look)
                     }
+                    // Anywhere but on the page puts it away.
+                    On::Clock if self.panel.open => {
+                        if self.view.tapped(x, y, self.slop()) {
+                            self.settings(false);
+                        }
+                        self.view.forget();
+                        None
+                    }
                     On::Clock => {
                         self.view.lift(x, y, self.slop(), now);
                         None
@@ -1427,6 +1451,20 @@ impl Shell {
                         self.heard = self.heard.or(Some(now));
                     }
                     self.stale |= was != self.found.allowed;
+                    // Rather than looking as though nobody had written.
+                    if !self.found.allowed && !self.view.refused {
+                        self.view.tell_off(now);
+                    }
+                    self.view.refused = !self.found.allowed;
+                    // The first real one puts a stop to the examples.
+                    let newest = self.found.notes.iter().map(|n| n.time).max().unwrap_or(0);
+                    if self.view.demo && self.newest.is_some_and(|w| newest > w) {
+                        self.view.demo = false;
+                    }
+                    if self.lent && !self.found.notes.is_empty() {
+                        self.lent = false;
+                    }
+                    self.newest = Some(newest);
                 }
                 self.post();
             }
@@ -1469,6 +1507,8 @@ impl Shell {
                     self.change(l);
                 }
                 Ask::Edit => self.editing(true),
+                Ask::Done => self.editing(false),
+                Ask::Allow => self.act(Do::Allow),
                 Ask::Settings => self.settings(true),
                 Ask::Swipe(way) => {
                     let mut l = (*self.view.look).clone();
@@ -1589,7 +1629,8 @@ impl Shell {
         let was = POST.with_borrow_mut(|p| std::mem::replace(&mut p.hidden, !on));
         if was == on {
             unsafe {
-                SetCursor(if on { LoadCursorW(None, IDC_ARROW).ok() } else { None });
+                // Taking the arrow away altogether leaves a few stray dots behind on some screens, so it's swapped for one with nothing in it.
+                SetCursor(if on { LoadCursorW(None, IDC_ARROW).ok() } else { nothing() });
             }
         }
     }
@@ -1683,7 +1724,9 @@ impl Shell {
             return;
         }
         let was = self.pace;
-        self.pace = if sliding { 120 } else { pace.fps };
+        // Everything the screen has for as long as anything's being changed, whatever the scene behind is doing.
+        let busy = self.edit.open && now - self.edit.hands.touched < 2.5 || self.panel.open && now - self.panel.hands.touched < 2.5;
+        self.pace = if sliding || busy { 120 } else { pace.fps };
         self.due = now + pace.wait;
         // Nothing moves while another app's in use. The time still changes, but that's all.
         if !self.front && !self.panel.open {

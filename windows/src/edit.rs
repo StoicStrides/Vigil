@@ -366,6 +366,7 @@ fn tab(p: &mut Lines, which: usize, l: &Look, f: &Facts) {
                 let set: Set = |l, v| l.when = [When::Always, When::Charging, When::Low, When::Touch][v as usize];
                 p.pick("Shown", &[("Always", 0), ("While charging", 1), ("When it's low", 2), ("When touched", 3)], now, set);
             }
+            p.pick("Counts as full", &[("80%", 80), ("85%", 85), ("90%", 90), ("95%", 95), ("100%", 100)], l.full, |l, v| l.full = v);
             let all: Vec<_> = Battery::ALL.iter().enumerate().map(|(i, b)| (b.label(), i as i32)).collect();
             let now = Battery::ALL.iter().position(|b| *b == own.battery).unwrap_or(0) as i32;
             p.pick("", &all, now, |l, v| l.set_own(|o| o.battery = Battery::ALL[v as usize]));

@@ -73,6 +73,10 @@ pub enum Ask {
     NamesOnly,
     /// Everything about the clock, over the clock itself.
     Edit,
+    /// Finished with changing it.
+    Done,
+    /// Windows' own page about who may see notifications.
+    Allow,
     Settings,
     Close,
     /// On to the next look, or back to the last.
@@ -224,6 +228,10 @@ pub struct View {
     luck: Luck,
 
     // Power
+    raw: Option<Charge>,
+    mins: f64,
+    /// Whether Windows is keeping other apps' notifications to itself.
+    pub refused: bool,
     charge: Option<Charge>,
     cell: f32,
     surged: f32,
@@ -261,7 +269,7 @@ impl View {
         let v = View {
             look: Rc::new(look), learned: false, art: Art::new(), demo: false, asks: vec![], dark: false, most_frames: 120, editing: false, mail: vec![], stale: true, ones: vec![], waiting: 0,
             reading: None, opened: 0., page: None, scroll: 0., night: 0., k: 1., wide: 1000., tall: TALL, top: 0., size: (0., 0.), last: None, t: 0., noticed: f64::MIN, touched: f64::MIN,
-            started: false, amp: 1., phase, high: 1., flow: 0., place: 0., alive: 1., went: None, rest: None, dated: [0.; 4], on_date: false, shifting: false, lifted: None, floor: TALL, grown: 0., lit: 0., sweep: 2., sweep_way: 1, minute: -1, time: Now::default(), text: String::new(), was: Now::default(),
+            started: false, amp: 1., phase, high: 1., raw: None, mins: 0., refused: false, flow: 0., place: 0., alive: 1., went: None, rest: None, dated: [0.; 4], on_date: false, shifting: false, lifted: None, floor: TALL, grown: 0., lit: 0., sweep: 2., sweep_way: 1, minute: -1, time: Now::default(), text: String::new(), was: Now::default(),
             before: String::new(), change: 1., roam: None, side: false, menu: 0., menu_until: f64::MIN, buttons: vec![], next_id: 1, seed: 1, luck: Luck::new(5), charge: None, cell: 0., surged: -99.,
             rings: VecDeque::new(), sparks: vec![], finger: (0., 0.), meteor: 25., meteor_seed: 0, visitor: None, stir: 0., next_flash: 1.4, turn_of: usize::MAX, clock_at: (500., 306., 188.), points: vec![],
             from: None, pressed: None, down_at: 0., down: (0., 0.), last_y: 0., moved: 0, track: vec![], pinch: None, began: Own::default(),
@@ -313,6 +321,7 @@ impl View {
 
     pub fn set_look(&mut self, look: Look, now: f64) {
         let was = std::mem::replace(&mut self.look, Rc::new(look));
+        self.fill();
         self.stale = true;
         if self.look.world != was.world {
             self.fit();
@@ -353,9 +362,17 @@ impl View {
     pub fn above(&mut self, y: Option<f32>) {
         self.lifted = y.filter(|_| self.editing).map(|y| y / self.k - self.top);
     }
+    /// Whether that was a tap, rather than the end of something longer.
+    pub fn tapped(&self, x: f32, y: f32, slop: f32) -> bool {
+        self.moved == 0 && (x - self.down.0).hypot(y - self.down.1) <= slop
+    }
     /// Whether something's being moved about.
     pub fn moving(&self) -> bool {
         self.editing && (matches!(self.moved, 1 | 2) && self.lifted.is_none() && self.shifting || self.pinch.is_some())
+    }
+    /// Brings up the few things that can be done, for long enough to read what's wrong.
+    pub fn tell_off(&mut self, now: f64) {
+        self.menu_until = now + 25.;
     }
     pub fn edit(&mut self, on: bool, now: f64) {
         self.lifted = None;
@@ -378,9 +395,17 @@ impl View {
         self.look.world == World::Hole && self.look.bend
     }
 
+    /// As full as it's allowed to get counts as full.
+    fn fill(&mut self) {
+        let full = self.look.full.clamp(50, 100) as f32 / 100.;
+        self.charge = self.raw.map(|c| Charge { level: (c.level / full).min(1.), ..c });
+    }
     /// The battery has changed. Being plugged in is what sets off the light, and everybody notices when it's unplugged.
     pub fn power(&mut self, c: Option<Charge>) {
-        let was = std::mem::replace(&mut self.charge, c);
+        self.raw = c;
+        let was = self.charge;
+        self.fill();
+        let c = self.charge;
         let (Some(a), Some(b)) = (was, c) else { return };
         if b.charging && !a.charging && self.look.surge {
             self.surged = self.t;
@@ -650,7 +675,7 @@ impl View {
     // Drawing
 
     fn shift(&self) -> f32 {
-        roam::x(self.minute.max(0) as f64) * trees::room(self.wide) * if self.look.drift == Drift::Just { 0.4 } else { 1. }
+        roam::x(self.mins) * trees::room(self.wide) * if self.look.drift == Drift::Just { 0.4 } else { 1. }
     }
     /// Where the time is, and how wide, for the moths.
     fn home(&self) -> (f32, f32, f32) {
@@ -662,6 +687,11 @@ impl View {
 
     /// Draws everything, and says how soon it needs to be drawn again.
     pub fn draw(&mut self, c: &mut dyn Paper, now: f64, clock: &Now) -> Pace {
+        self.mins = clock.minute;
+        if self.look.world == World::Forest {
+            let moved = self.shift();
+            self.ones.iter_mut().for_each(|o| o.swim.trees(moved));
+        }
         let gone = self.last.map_or(0., |l| (now - l).max(0.));
         let dt = gone.min(0.1) as f32;
         self.t += gone.min(20.) as f32;
@@ -762,13 +792,16 @@ impl View {
         let big = (home_size * own.size as f32 / 100.).min((self.wide - 30.) / across);
         let drift = look.drift;
         let (rx, ry) = roam::reach(drift, world.hole());
-        let free = ((self.wide - across * big) / 2. - 14.).max(0.);
+        // As wide as it could be, so that a 1 doesn't make it move over.
+        let widest: String = self.text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+        let widest = if own.style == Style::Glass { self.art.across(own.weight, &widest).max(across) } else { across };
+        let free = ((self.wide - widest * big) / 2. - 14.).max(0.);
         let rx = if world.hole() { rx } else { rx.min(free) };
         // Between minutes it only creeps, so that it never jumps while you're looking at it.
         let creep = |was: Option<(f32, f32)>, goal: (f32, f32)| match was {
-            Some((x, y)) if dt > 0. && (goal.0 - x).abs() < 4. && (goal.1 - y).abs() < 4. => {
+            Some((x, y)) if dt > 0. && !self.editing && (goal.0 - x).abs() < 60. && (goal.1 - y).abs() < 60. => {
                 // However long it's been resting since the last time it was drawn.
-                let most = 0.6 * gone.min(20.) as f32;
+                let most = (0.6 * gone as f32).min(0.5);
                 (x + (goal.0 - x).clamp(-most, most), y + (goal.1 - y).clamp(-most, most))
             }
             _ => goal,
@@ -1048,7 +1081,8 @@ impl View {
             0
         };
         let seconds = clock.minute.fract() * 60.;
-        let mut wait = 60. - seconds + 0.015;
+        // One dot at a time as it drifts, so that it never hops.
+        let mut wait = (60. - seconds + 0.015).min(if l.drift == Drift::Just { 30. } else { 9. });
         if storm && company && l.moving {
             wait = wait.min((self.next_flash - t).max(0.03) as f64);
         }
@@ -1537,6 +1571,14 @@ impl View {
         let mut x = (d.wide - total) / 2.;
         let y = d.span.1 - high - 22.;
         let calm = blend(*d.look.hues().last().unwrap_or(&Rgb::WHITE), Rgb::WHITE, 0.15);
+        if self.refused && !self.demo {
+            let card = d.c.words("Windows is keeping your notifications from Vigil. Touch here to change that", Font::Regular, 16.);
+            let (e, w, y) = (soft(self.menu * 1.6), card.w + pad * 2., y - high - 6.);
+            let x = (d.wide - w) / 2.;
+            d.c.block(&d.at, [x + 5., y + 6., w - 10., high - 12.], 17., 0., Rgb::BLACK, e * 0.72);
+            d.c.card(&card, &d.at, 0, 9, x + pad, y + (high - card.h) / 2., blend(rgb(0xFFC27A), d.hue, d.night), e);
+            self.buttons.push(([x, y, w, high], Ask::Allow));
+        }
         for (i, ((_, on, ask), card)) in all.into_iter().zip(cards).enumerate() {
             let e = soft(self.menu * 1.6 - i as f32 * 0.2);
             let w = card.w + pad * 2.;
@@ -1720,6 +1762,10 @@ impl View {
         if held && self.moved == 0 && self.reading.is_none() && !self.editing {
             self.moved = 3;
             self.asks.push(Ask::Edit);
+        }
+        let tapped = self.editing && self.moved == 0 && self.pinch.is_none() && (x - self.down.0).hypot(y - self.down.1) <= slop;
+        if tapped {
+            self.asks.push(Ask::Done);
         }
         self.pinch = None;
         self.shifting = false;
@@ -2620,6 +2666,64 @@ mod tests {
     }
 
     #[test]
+    fn nothing_hops_while_it_rests() {
+        for drift in [Drift::Just, Drift::Little, Drift::Far, Drift::All] {
+            let mut t = Test::new(World::Hole, 0);
+            t.change(|l| l.drift = drift);
+            t.run(20.);
+            let mut was = (t.v.rest.unwrap(), t.v.roam.unwrap());
+            for _ in 0..600 {
+                t.now = t.drew + t.pace.wait;
+                t.frame();
+                let now = (t.v.rest.unwrap(), t.v.roam.unwrap());
+                for (a, b) in [(was.0, now.0), (was.1, now.1)] {
+                    assert!((a.0 - b.0).abs() * t.v.k < 1.7 && (a.1 - b.1).abs() * t.v.k < 1.7, "{drift:?} hopped from {a:?} to {b:?}");
+                }
+                was = now;
+            }
+        }
+    }
+
+    #[test]
+    fn a_tap_anywhere_else_finishes_changing_it() {
+        let mut t = Test::new(World::Ocean, 0);
+        t.run(5.);
+        t.v.edit(true, t.now);
+        t.v.press(900., 300., t.now);
+        t.v.lift(902., 301., 20., t.now);
+        assert!(matches!(t.v.asks.pop(), Some(Ask::Done)));
+        // Moving something isn't a tap.
+        t.v.press(900., 300., t.now);
+        t.v.drag(1100., 400., 20., t.now);
+        t.v.lift(1100., 400., 20., t.now);
+        assert!(t.v.asks.is_empty());
+    }
+
+    #[test]
+    fn as_full_as_its_allowed_to_be_is_full() {
+        let mut t = Test::new(World::Ocean, 0);
+        t.v.power(Some(Charge { level: 0.8, charging: true, minutes: None, held: true }));
+        assert_eq!(0.8, t.v.charge.unwrap().level);
+        t.change(|l| l.full = 80);
+        assert_eq!((1., "full".to_string()), (t.v.charge.unwrap().level, t.v.charge.unwrap().words()));
+        t.v.power(Some(Charge { level: 0.4, charging: true, minutes: None, held: false }));
+        assert_eq!(0.5, t.v.charge.unwrap().level);
+    }
+
+    #[test]
+    fn it_says_so_when_windows_wont_let_it_listen() {
+        let mut t = Test::new(World::Ocean, 0);
+        t.run(5.);
+        assert!(!t.says("keeping your notifications"));
+        t.v.refused = true;
+        t.v.tell_off(t.now);
+        t.run(2.);
+        assert!(t.says("keeping your notifications") && t.v.buttons.iter().any(|b| matches!(b.1, Ask::Allow)));
+        t.run(40.);
+        assert!(!t.says("keeping your notifications"), "it doesn't stay there for ever");
+    }
+
+    #[test]
     fn small_movements_settle_or_carry_on() {
         for world in [World::Gale, World::Hole, World::Koi, World::Great] {
             let mut t = Test::new(world, 0);
@@ -2737,8 +2841,13 @@ mod tests {
                 });
                 t.run(70.);
                 let mut dust = 0;
-                t.now = t.drew + t.pace.wait;
-                t.frame();
+                // It drifts by a dot now and then, and then the minute changes.
+                for _ in 0..8 {
+                    if t.pace.fps == 0 {
+                        t.now = t.drew + t.pace.wait;
+                        t.frame();
+                    }
+                }
                 assert_eq!(120, t.pace.fps);
                 for _ in 0..400 {
                     t.now += 1. / 120.;

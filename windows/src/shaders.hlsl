@@ -153,14 +153,17 @@ float2 streak(float a, float v, float l) {
     int i = (int)(l + .5);
     return one(a, v, tops[i], sizes[i]);
 }
+// It's in rings, each turning for ever at a speed of its own and fading into the next. They all go round a whole number of times in
+// 1152 seconds, so starting again is no different from carrying on.
 float streaks(float2 c, float2 e) {
-    float r = length(c) + .001, angle = atan2(c.y, c.x) / 6.2831853, w = .05 * pow(5.7 / r, 1.5), v = (r - 5.7) / 9.8;
+    float r = length(c) + .001, angle = atan2(c.y, c.x) / 6.2831853, v = (r - 5.7) / 9.8;
     float dr = abs(dot(c, e)) / r, da = abs(e.x * c.y - e.y * c.x) / (r * r) * 325.95, sum = 0, n = 0, mid = 0;
+    float l = clamp(log2(max(max(dr * 52.2, da * .5), 1)), 0, 3), low = min(floor(l), 2);
     for (int i = 0; i < 2; i++) {
-        float s = lamp.x / 18 + i * .5, j = floor(s), u = s - j - .5, k = cos(3.14159265 * u), go = u * 18;
+        float x = saturate(v) * 16 + i * .5, j = floor(x), k = cos(3.14159265 * (x - j - .5));
         k *= k;
-        float l = clamp(log2(max(max(dr * 52.2, (da + dr * 3072 * w / r * abs(go)) * .5), 1)), 0, 3), low = min(floor(l), 2);
-        float a = angle - w * go - fmod(j, 64) * .381966 - i * .23;
+        float turns = floor(.05 * pow(abs(5.7 / (5.7 + 9.8 * (j + .5 - i * .5) / 16)), 1.5) * 1152 + .5);
+        float a = angle - frac(lamp.x / 1152 * turns) - frac((j * 2 + i) * .381966);
         float2 z = lerp(streak(a, v, low), streak(a, v, low + 1), l - low);
         sum += (z.y - z.x) * k;
         n += k * k;

@@ -257,7 +257,7 @@ fn setup(p: &mut Page, l: &Look, f: &Facts) {
 
     p.head("Screen and battery");
     p.choose("Smoothness while they drift", &[("30 Hz", 30), ("60 Hz", 60), ("120 Hz", 120)], l.frames, |l, v| l.frames = v, 3);
-    p.note("Lower is cooler and easier on the battery. Anything you touch is always as smooth as the screen can go, and with only the clock on it draws once a minute.");
+    p.note("Lower is cooler and easier on the battery. Anything you touch is always as smooth as the screen can go, and with only the clock on it draws a few times a minute.");
     p.switch("Ease off on battery", l.ease, "No more than 60 Hz when it isn't plugged in, and 30 Hz while Windows is saving energy.", |l, v| l.ease = v == 1);
     let awake = [Awake::Always, Awake::Plugged, Awake::Never];
     let now = awake.iter().position(|a| *a == l.awake).unwrap_or(1) as i32;
