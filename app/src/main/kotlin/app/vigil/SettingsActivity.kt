@@ -112,6 +112,7 @@ class SettingsActivity : Activity(), SensorEventListener {
             FOLDER -> { val may = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION; runCatching { store.folder.ifEmpty { null }?.let { contentResolver.releasePersistableUriPermission(Uri.parse(it), may) } }; runCatching { contentResolver.takePersistableUriPermission(at, may); store.folder = at.toString() }.onFailure { say("Android wouldn't let Vigil keep using that folder. Try another one.") }; Backups.now(this) { if (!isFinishing) { say(it); build() } } }
         }
     }
+    @Suppress("DEPRECATION") private fun pick(i: Intent, q: Int) { try { startActivityForResult(i, q) } catch (e: android.content.ActivityNotFoundException) { say("This phone doesn't have Android's file picker.") } }
     /** What the chosen folder is called. */
     private fun folder() = runCatching { android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(store.folder)).substringAfter(':').ifEmpty { "your storage" } }.getOrDefault("your folder")
 
@@ -151,13 +152,13 @@ class SettingsActivity : Activity(), SensorEventListener {
         note("Take your scenes, clocks, colours, looks and people to another device, or get them from one. Vigil has no internet access, so it makes a file and Filex carries it.")
         row {
             it.addView(pill("Send it") { send() }, share())
-            it.addView(pill("Open one") { @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN) }, share())
+            it.addView(pill("Open one") { pick(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN) }, share())
         }
         val last = Backups.all(this).firstOrNull()
         link("Backups", if (last == null) "Vigil keeps one a day by itself when something's changed" else "The last was ${Backups.day(last.time)}. Tap to put one back") { backups() }
         row {
             it.addView(pill("Back up now") { Backups.now(this) { t -> if (!isFinishing) { say(t); build() } } }, share())
-            it.addView(pill(if (store.folder.isEmpty()) "Also use a folder" else "Change folder") { @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), FOLDER) }, share())
+            it.addView(pill(if (store.folder.isEmpty()) "Also use a folder" else "Change folder") { pick(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), FOLDER) }, share())
         }
         note(if (store.folder.isEmpty()) "Vigil's own backups go if you uninstall it. Ones in a folder don't." else "Also kept in ${folder()}, one for each day.")
 
