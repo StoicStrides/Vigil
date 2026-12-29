@@ -1,6 +1,7 @@
 //! Changing the clock while you look at it. There are no boxes and no pages, only words over the scene itself: what's
 //! chosen is lit, and everything else waits in the dark. Whatever you touch happens straight away.
 
+use crate::dates::Dated;
 use crate::face::{Battery, Style};
 use crate::geom::*;
 use crate::look::*;
@@ -11,7 +12,9 @@ use std::rc::Rc;
 
 const DIM: Rgb = rgb(0xA3AFB5);
 const FAINT: Rgb = rgb(0x7D8A90);
-const TABS: [&str; 8] = ["Scene", "Clock", "Battery", "Colour", "Messages", "Alive", "Night", "Looks"];
+const TABS: [&str; 9] = ["Scene", "Clock", "Date", "Battery", "Colour", "Messages", "Alive", "Night", "Looks"];
+/// Where the date can be put.
+const PUT: [DateAt; 6] = [DateAt::Under, DateAt::Above, DateAt::TopLeft, DateAt::TopRight, DateAt::LowLeft, DateAt::LowRight];
 /// How tall each line of words is, in Windows' own units.
 const LINE: f32 = 48.;
 const TAB: f32 = 54.;
@@ -25,12 +28,17 @@ pub struct Edit {
     tall: f32,
     /// Where the words start, from the top of the screen.
     top: f32,
+    /// Something's just been chosen, so whatever it changed ought to be somewhere that it can be seen.
+    fresh: bool,
+    /// Out of the way while something's being moved.
+    pub hush: bool,
+    quiet: f32,
     luck: Luck,
     pub hands: Hands,
 }
 impl Default for Edit {
     fn default() -> Edit {
-        Edit { open: false, out: 0., tab: 1, tall: 0., top: 1e6, luck: Luck::new(3), hands: Hands::default() }
+        Edit { open: false, out: 0., tab: 1, tall: 0., top: 1e6, fresh: true, hush: false, quiet: 0., luck: Luck::new(3), hands: Hands::default() }
     }
 }
 
@@ -135,9 +143,16 @@ impl Lines<'_, '_> {
     }
     /// What colour some words are: a rule, or a colour of their own.
     fn inks(&mut self, label: &str, now: Ink, set: fn(&mut Look, Ink)) {
+        self.colours(label, now, set, true);
+    }
+    /// The same for something that doesn't belong to anybody.
+    fn some_inks(&mut self, label: &str, now: Ink, set: fn(&mut Look, Ink)) {
+        self.colours(label, now, set, false);
+    }
+    fn colours(&mut self, label: &str, now: Ink, set: fn(&mut Look, Ink), theirs: bool) {
         let hit = |i: Ink| Hit::Tap(Rc::new(move |l: &mut Look| set(l, i)));
         let rules = [("Match them", Ink::Theirs), ("Match the clock", Ink::Clock), ("Soft white", Ink::Soft)];
-        let mut all: Vec<Bit> = rules.iter().map(|(t, i)| Bit::Word(t.to_string(), now == *i, hit(*i))).collect();
+        let mut all: Vec<Bit> = rules.iter().skip(!theirs as usize).map(|(t, i)| Bit::Word(t.to_string(), now == *i, hit(*i))).collect();
         all.extend(CLOCK[..7].iter().map(|c| Bit::Spot(c.1, now == Ink::Own(c.1), hit(Ink::Own(c.1)))));
         self.some(label, all);
     }
@@ -154,8 +169,15 @@ impl Edit {
     }
     pub fn go(&mut self, tab: usize) {
         self.tab = tab;
+        self.fresh = true;
         self.hands.scroll = 0.;
         self.hands.focus = None;
+    }
+    /// Once after anything's been chosen: how far down the clock can be seen, in the screen's own dots, or nothing if it doesn't
+    /// matter.
+    pub fn above(&mut self) -> Option<Option<f32>> {
+        let lifts = self.open && matches!(self.tab, 1..=3);
+        std::mem::take(&mut self.fresh).then(|| lifts.then(|| (self.top + VEIL * 0.5) * self.hands.dots))
     }
     /// Whether a finger here is for these words, rather than for the clock.
     pub fn covers(&self, x: f32, y: f32) -> bool {
@@ -173,7 +195,8 @@ impl Edit {
         let hue = look.hues().last().copied().unwrap_or(Rgb::WHITE);
         let lit = blend(hue, Rgb::WHITE, 0.25);
         let at = Place::HERE.scale(k, k);
-        let show = soft(self.out);
+        self.quiet = ease(self.quiet, self.hush as i32 as f32, dt, 9.);
+        let show = soft(self.out) * (1. - 0.9 * self.quiet);
         #[rustfmt::skip]
         let mut p = Page { c, at, e, x: 14., w: wide - 28., y: 0., hits: vec![], focus: self.hands.focus, seen: (0., high), night, hue: rgb(look.night_colour), alpha: show };
 
@@ -224,11 +247,13 @@ impl Edit {
             p.hit(to, hit);
         }
         h.hits = p.hits;
-        h.drifting() || self.out != self.open as i32 as f32
+        h.drifting() || self.out != self.open as i32 as f32 || self.quiet != self.hush as i32 as f32
     }
 
     pub fn then(&mut self, t: Option<Then>, look: &Look) -> Option<Do> {
-        match t? {
+        let t = t?;
+        self.fresh = true;
+        match t {
             Then::Do(d) => Some(d),
             Then::Go(Go::Tab(i)) => {
                 self.go(i);
@@ -291,7 +316,7 @@ fn tab(p: &mut Lines, which: usize, l: &Look, f: &Facts) {
             p.pick("", &all, now, |l, v| l.world = World::ALL[v as usize]);
         }
         1 => {
-            p.many("Also show", &[("Date", l.date, |l, v| l.date = v == 1), ("Beating colon", l.seconds, |l, v| l.seconds = v == 1)]);
+            p.many("Also show", &[("Beating colon", l.seconds, |l, v| l.seconds = v == 1)]);
             let turns = [Turn::Roll, Turn::Fade, Turn::Sink, Turn::Dust];
             let now = turns.iter().position(|t| *t == l.turn).unwrap_or(0) as i32;
             let set: Set = |l, v| l.turn = [Turn::Roll, Turn::Fade, Turn::Sink, Turn::Dust][v as usize];
@@ -300,7 +325,11 @@ fn tab(p: &mut Lines, which: usize, l: &Look, f: &Facts) {
                 p.pick("Weight", &[("Thin", 200), ("Light", 300), ("Regular", 400), ("Bold", 500)], own.weight, |l, v| l.set_own(|o| o.weight = v));
             }
             p.dial("Size", SIZES.0, SIZES.1, own.size, "%", |l, v| l.set_own(|o| o.size = v));
-            if (own.x, own.y) != (0, 0) {
+            let drifts = [Drift::Just, Drift::Little, Drift::Far, Drift::All];
+            let now = drifts.iter().position(|d| *d == l.drift).unwrap_or(1) as i32;
+            let set: Set = |l, v| l.drift = [Drift::Just, Drift::Little, Drift::Far, Drift::All][v as usize];
+            p.pick("To protect the screen, everything drifts", &[("Just enough", 0), ("A little", 1), ("Further", 2), ("All over", 3)], now, set);
+            if (own.x, own.y) != (0, 0) && l.drift != Drift::All {
                 p.pick("Drag it anywhere", &[("Back to the middle", 1)], 0, |l, _| l.set_own(|o| (o.x, o.y) = (0, 0)));
             }
             let all: Vec<_> = Style::ALL.iter().enumerate().map(|(i, s)| (s.label(), i as i32)).collect();
@@ -308,6 +337,30 @@ fn tab(p: &mut Lines, which: usize, l: &Look, f: &Facts) {
             p.pick("", &all, now, |l, v| l.set_own(|o| o.style = Style::ALL[v as usize]));
         }
         2 => {
+            let d = own.date;
+            if l.date {
+                p.some_inks("Colour", if d.ink == Ink::Theirs { Ink::Clock } else { d.ink }, |l, i| l.set_own(|o| o.date.ink = i));
+                let faces = [DateFace::Own, DateFace::Thin, DateFace::Regular, DateFace::Bold, DateFace::Old];
+                let now = faces.iter().position(|f| *f == d.face).unwrap_or(0) as i32;
+                let set: Set = |l, v| l.set_own(|o| o.date.face = [DateFace::Own, DateFace::Thin, DateFace::Regular, DateFace::Bold, DateFace::Old][v as usize]);
+                p.pick("Lettering", &[("Its own", 0), ("Thin", 1), ("Regular", 2), ("Bold", 3), ("Old style", 4)], now, set);
+                p.dial("Size", DateOwn::SIZES.0, DateOwn::SIZES.1, d.size, "%", |l, v| l.set_own(|o| o.date.size = v));
+                let now = PUT.iter().position(|a| *a == d.at).unwrap_or(0) as i32;
+                let set: Set = |l, v| l.set_own(|o| (o.date.at, o.date.x, o.date.y) = (PUT[v as usize], 0, 0));
+                let label = if (d.x, d.y) == (0, 0) { "Drag it, or put it" } else { "Moved from" };
+                p.pick(label, &[("Under the time", 0), ("Above it", 1), ("Top left", 2), ("Top right", 3), ("Bottom left", 4), ("Bottom right", 5)], now, set);
+            }
+            let mut all = vec![("Off", -1)];
+            all.extend(Dated::ALL.iter().enumerate().map(|(i, s)| (s.label(), i as i32)));
+            let now = if l.date { Dated::ALL.iter().position(|s| *s == d.style).unwrap_or(0) as i32 } else { -1 };
+            p.pick("", &all, now, |l, v| {
+                l.date = v >= 0;
+                if let Some(s) = Dated::ALL.get(v.max(0) as usize).filter(|_| v >= 0) {
+                    l.set_own(|o| o.date.style = *s);
+                }
+            });
+        }
+        3 => {
             if own.battery != Battery::Off {
                 let now = [When::Always, When::Charging, When::Low, When::Touch].iter().position(|w| *w == l.when).unwrap_or(0) as i32;
                 let set: Set = |l, v| l.when = [When::Always, When::Charging, When::Low, When::Touch][v as usize];
@@ -317,7 +370,7 @@ fn tab(p: &mut Lines, which: usize, l: &Look, f: &Facts) {
             let now = Battery::ALL.iter().position(|b| *b == own.battery).unwrap_or(0) as i32;
             p.pick("", &all, now, |l, v| l.set_own(|o| o.battery = Battery::ALL[v as usize]));
         }
-        3 => {
+        4 => {
             let off = l.pulse == Pulse::Off;
             if off {
                 p.dial("Brightness", 10, 100, l.brightest, "%", |l, v| (l.brightest, l.darkest) = (v, l.darkest.min(v)));
@@ -346,13 +399,16 @@ fn tab(p: &mut Lines, which: usize, l: &Look, f: &Facts) {
             };
             p.dots(if off { "" } else { "Through" }, palette(l.world).into_iter().map(|c| hue(c.1)).collect());
         }
-        4 => {
+        5 => {
             p.pick("Tapping shows", &[("The whole message", 0), ("Only who it's from", 1)], l.names_only as i32, |l, v| l.names_only = v == 1);
             p.dial("Text size", 80, 140, l.text_size, "%", |l, v| l.text_size = v);
             p.inks("Messages", l.text_ink, |l, i| l.text_ink = i);
             p.inks("Names", l.name_ink, |l, i| l.name_ink = i);
         }
-        5 => {
+        6 => {
+            let now = [Rest::Rest, Rest::Charging, Rest::Always].iter().position(|r| *r == l.rest).unwrap_or(0) as i32;
+            let set: Set = |l, v| l.rest = [Rest::Rest, Rest::Charging, Rest::Always][v as usize];
+            p.pick("With nobody there, small movements", &[("Settle and rest", 0), ("Carry on while charging", 1), ("Always carry on", 2)], now, set);
             p.many(
                 "Little things",
                 &[
@@ -363,7 +419,7 @@ fn tab(p: &mut Lines, which: usize, l: &Look, f: &Facts) {
                 ],
             );
         }
-        6 => {
+        7 => {
             if l.dim != Dim::Never {
                 let shows = [NightShow::Same, NightShow::Names, NightShow::Nothing];
                 let now = shows.iter().position(|s| *s == l.night_show).unwrap_or(0) as i32;
@@ -491,7 +547,7 @@ mod tests {
     fn the_last_colour_cant_be_taken_away() {
         let mut l = Look::default();
         l.set_colours(vec![0x2FDFE4]);
-        let mut e = shown(3);
+        let mut e = shown(4);
         let mut c = Nothing::default();
         e.out = 1.;
         e.draw(&mut c, (2880., 1800.), 2., 2.88, &l, &Facts::default(), 0., 0.05);
@@ -505,7 +561,7 @@ mod tests {
     #[test]
     fn a_look_can_be_kept_and_forgotten() {
         let l = Look::default();
-        let mut e = shown(7);
+        let mut e = shown(8);
         draw(&mut e, &l, (2880., 1800.));
         let Some(Do::Look(l)) = tap(&mut e, &l, 0) else { panic!() };
         assert_eq!(1, l.looks.len());

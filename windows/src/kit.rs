@@ -4,6 +4,7 @@
 //!
 //! Whatever's read is checked against what each setting can be, because a file can come from anywhere.
 
+use crate::dates::Dated;
 use crate::face::{Battery, Style};
 use crate::json::{Json, Map};
 use crate::look::*;
@@ -31,33 +32,44 @@ const FLAGS: [&str; 16] = [
     "alarm", "seconds", "realMoon", "bend", "meteors", "surge", "wake", "daylight", "date", "moving", "night", "haptics", "buzz", "namesOnly", "silentToo", "autoOpen",
 ];
 #[rustfmt::skip]
-const NUMBERS: [(&str, i32, i32); 14] = [
+const NUMBERS: [(&str, i32, i32); 17] = [
     ("textSize", 80, 140), ("busy", 1, 8), ("moon", 15, 100), ("darkest", 10, 80), ("brightest", 10, 100), ("breath", 4, 30), ("weight", 200, 500), ("clockSize", 50, 170),
     ("atX", -300, 300), ("atY", -150, 170), ("speed", 40, 250), ("nightLux", 1, 60), ("nightLevel", 5, 100), ("screen", 30, 200),
+    ("dateSize", 60, 300), ("dateX", -900, 900), ("dateY", -400, 400),
 ];
-const CHOICES: [(&str, &[&str]); 6] = [
+const CHOICES: [(&str, &[&str]); 11] = [
     ("pulse", &["always", "arrive", "off"]),
     ("powerWhen", &["always", "charging", "low", "touch"]),
     ("turn", &["roll", "fade", "sink", "dust"]),
     ("eyeLight", &["own", "plain"]),
     ("tint", &["own", "clock"]),
     ("nightShow", &["same", "names", "nothing"]),
+    ("drift", &["just", "little", "far", "all"]),
+    ("idle", &["rest", "charging", "always"]),
+    // Only a phone does anything with this one.
+    ("chargeNotice", &["show", "hide", "clear"]),
+    ("dateAt", &["under", "above", "tl", "tr", "bl", "br"]),
+    ("dateFace", &["own", "thin", "regular", "bold", "old"]),
 ];
-const INKS: [&str; 3] = ["nameInk", "textInk", "nightColour"];
+const INKS: [&str; 4] = ["nameInk", "textInk", "nightColour", "dateInk"];
 /// Each scene has its own of these.
-const EACH: [&str; 8] = ["style", "power", "atX", "atY", "weight", "clockSize", "laptopX", "laptopY"];
+#[rustfmt::skip]
+const EACH: [&str; 17] = [
+    "style", "power", "atX", "atY", "weight", "clockSize", "dateStyle", "dateAt", "dateFace", "dateSize", "dateX", "dateY", "dateInk", "laptopX", "laptopY", "laptopDateX", "laptopDateY",
+];
 /// What's private, or about one device, so it stays behind when the rest goes to another. The second half is what only a
 /// laptop has, which a phone takes no notice of.
 #[rustfmt::skip]
-const OWN: [&str; 18] = [
+const OWN: [&str; 22] = [
     "frames", "screen", "nightLux", "haptics", "buzz", "silentToo", "autoOpen", "namesOnly", "nightShow",
-    "laptopX", "laptopY", "laptopScreen", "laptopDim", "laptopFrom", "laptopUntil", "laptopAwake", "laptopEase", "laptopIdle",
+    "idle", "chargeNotice", "laptopX", "laptopY", "laptopDateX", "laptopDateY", "laptopScreen", "laptopDim", "laptopFrom", "laptopUntil", "laptopAwake", "laptopEase", "laptopIdle",
 ];
 /// What a look remembers, by the phone's names.
 #[rustfmt::skip]
-const WORN: [&str; 32] = [
+const WORN: [&str; 40] = [
     "scene", "style", "power", "powerWhen", "atX", "atY", "turn", "alarm", "seconds", "nameInk", "textInk", "textSize", "busy", "realMoon", "bend", "meteors", "surge", "wake", "daylight",
     "pulse", "colours", "moon", "eyeLight", "darkest", "brightest", "breath", "weight", "clockSize", "date", "moving", "speed", "tint",
+    "drift", "dateStyle", "dateAt", "dateFace", "dateSize", "dateX", "dateY", "dateInk",
 ];
 
 fn base(k: &str) -> &str {
@@ -125,7 +137,10 @@ pub fn clean(k: &str, v: &Json) -> Option<Json> {
         "scene" => text(&World::ALL.map(|w| w.scene().id)),
         "style" => text(&Style::ALL.iter().map(|s| s.id()).collect::<Vec<_>>()),
         "power" => text(&Battery::ALL.iter().map(|b| b.id()).collect::<Vec<_>>()),
+        "dateStyle" => text(&Dated::ALL.map(|d| d.id())),
         // This laptop's.
+        "laptopDateX" => num(n?.clamp(-DateOwn::REACH.0, DateOwn::REACH.0)),
+        "laptopDateY" => num(n?.clamp(-DateOwn::REACH.1, DateOwn::REACH.1)),
         "laptopX" => num(n?.clamp(-REACH.0, REACH.0)),
         "laptopY" => num(n?.clamp(-REACH.1, REACH.1)),
         "laptopScreen" => num(n?.clamp(20, 100)),
@@ -145,7 +160,7 @@ pub fn known(k: &str) -> bool {
         || OWN.contains(&b)
         || NUMBERS.iter().any(|r| r.0 == b)
         || CHOICES.iter().any(|c| c.0 == b)
-        || matches!(b, "scene" | "style" | "power")
+        || matches!(b, "scene" | "style" | "power" | "dateStyle")
 }
 fn all(o: Option<&Json>) -> Map {
     let o = o.and_then(Json::map);
@@ -324,6 +339,17 @@ pub fn settled(x: i32, y: i32) -> (i32, i32) {
     let (x, y) = to_phone(x, y);
     from_phone(x, y)
 }
+fn date_to_phone(x: i32, y: i32) -> (i32, i32) {
+    (((x as f32 * 0.88).round() as i32).clamp(-900, 900), ((y as f32 * 0.64).round() as i32).clamp(-400, 400))
+}
+fn date_from_phone(x: i32, y: i32) -> (i32, i32) {
+    let (r, s) = (DateOwn::REACH, |v: i32, by: f32| (v as f32 / by).round() as i32);
+    (s(x, 0.88).clamp(-r.0, r.0), s(y, 0.64).clamp(-r.1, r.1))
+}
+pub fn settled_date(x: i32, y: i32) -> (i32, i32) {
+    let (x, y) = date_to_phone(x, y);
+    date_from_phone(x, y)
+}
 fn argb(c: u32) -> Json {
     Json::Num(solid(c as i32) as f64)
 }
@@ -392,6 +418,7 @@ impl Look {
             ("brightest", n(self.brightest)),
             ("breath", n(self.breath)),
             ("date", f(self.date)),
+            ("drift", t(self.drift.text())),
             ("moving", f(self.moving)),
             ("speed", n(self.speed)),
             ("tint", t(if self.matching { "clock" } else { "own" })),
@@ -399,6 +426,7 @@ impl Look {
             ("nightColour", argb(self.night_colour)),
             ("nightLevel", n(self.night_level)),
             // What stays here.
+            ("idle", t(self.rest.text())),
             ("frames", n(self.frames)),
             ("nightLux", n(self.night_lux)),
             ("nightShow", t(self.night_show.text())),
@@ -423,6 +451,7 @@ impl Look {
         }
         for (w, o) in &self.own {
             let (x, y) = to_phone(o.x, o.y);
+            let (dx, dy) = date_to_phone(o.date.x, o.date.y);
             for (k, v) in [
                 ("style", t(o.style.id())),
                 ("power", t(o.battery.id())),
@@ -432,6 +461,15 @@ impl Look {
                 ("clockSize", n(o.size)),
                 ("laptopX", n(o.x)),
                 ("laptopY", n(o.y)),
+                ("dateStyle", t(o.date.style.id())),
+                ("dateAt", t(o.date.at.text())),
+                ("dateFace", t(o.date.face.text())),
+                ("dateSize", n(o.date.size)),
+                ("dateX", n(dx)),
+                ("dateY", n(dy)),
+                ("dateInk", ink(o.date.ink)),
+                ("laptopDateX", n(o.date.x)),
+                ("laptopDateY", n(o.date.y)),
             ] {
                 m.insert(format!("{k}@{w}"), v);
             }
@@ -522,6 +560,8 @@ impl Look {
         l.pulse = Pulse::of(word("pulse")).unwrap_or(l.pulse);
         l.when = When::of(word("powerWhen")).unwrap_or(l.when);
         l.turn = Turn::of(word("turn")).unwrap_or(l.turn);
+        l.drift = Drift::of(word("drift")).unwrap_or(l.drift);
+        l.rest = Rest::of(word("idle")).unwrap_or(l.rest);
         l.night_show = NightShow::of(word("nightShow")).unwrap_or(l.night_show);
         l.awake = Awake::of(word("laptopAwake")).unwrap_or(l.awake);
         l.own_light = word("eyeLight") != "plain";
@@ -553,7 +593,7 @@ impl Look {
             // An older phone kept one of these for every scene at once.
             let get = |k: &str| m.get(&format!("{k}@{id}")).or_else(|| m.get(k));
             let n = |k: &str, or: i32| if let Some(Json::Num(n)) = get(k) { *n as i32 } else { or };
-            if !EACH[..6].iter().any(|k| get(k).is_some()) {
+            if !EACH[..13].iter().any(|k| get(k).is_some()) {
                 continue;
             }
             let mut o = Own { weight: n("weight", 200), size: n("clockSize", 100), ..Own::default() };
@@ -567,6 +607,22 @@ impl Look {
             let there = (n("atX", 0), n("atY", 0));
             let mine = (n("laptopX", i32::MAX), n("laptopY", i32::MAX));
             (o.x, o.y) = if mine.0 != i32::MAX && mine.1 != i32::MAX && to_phone(mine.0, mine.1) == there { mine } else { from_phone(there.0, there.1) };
+            let words = |k: &str| match get(k) {
+                Some(Json::Text(t)) => t.as_str(),
+                _ => "",
+            };
+            let d = &mut o.date;
+            (d.style, d.size) = (Dated::of(words("dateStyle")), n("dateSize", 100));
+            d.at = DateAt::of(words("dateAt")).unwrap_or(d.at);
+            d.face = DateFace::of(words("dateFace")).unwrap_or(d.face);
+            d.ink = match get("dateInk") {
+                Some(Json::Num(n)) if *n == 2. => Ink::Soft,
+                Some(Json::Num(n)) if *n != 0. && *n != 1. => Ink::Own(hue(*n as i32)),
+                _ => Ink::Clock,
+            };
+            let there = (n("dateX", 0), n("dateY", 0));
+            let mine = (n("laptopDateX", i32::MAX), n("laptopDateY", i32::MAX));
+            (d.x, d.y) = if mine.0 != i32::MAX && mine.1 != i32::MAX && date_to_phone(mine.0, mine.1) == there { mine } else { date_from_phone(there.0, there.1) };
             l.own.insert(id.into(), o);
         }
         l
@@ -712,7 +768,7 @@ mod tests {
             session: "2 h on battery".into(), changed: 77, folder: "D:\\Copies".into(), alarm: Some(true), ..Look::default()
         };
         l.set_colours(vec![0xFF0000, 0x00FF00]);
-        l.set_own(|o| *o = Own { style: Style::Serif, battery: Battery::Tide, x: 57, y: -99, weight: 400, size: 120 });
+        l.set_own(|o| *o = Own { style: Style::Serif, battery: Battery::Tide, x: 57, y: -99, weight: 400, size: 120, ..Own::default() });
         l.creature("app|Alex", "Alex");
         l.creature("bank", "Bank");
         l.who.get_mut("bank").unwrap().hidden = true;
@@ -819,9 +875,17 @@ mod tests {
                 "eyeLight" | "tint" => one("own plain clock"),
                 "nightShow" => one("same names nothing"),
                 "scene" => one("ocean deep orbit hole forest moths great koi marks clouds gale"),
+                "dateSize" => whole(60., 300.),
+                "dateX" => whole(-900., 900.),
+                "dateY" => whole(-400., 400.),
+                "dateStyle" => one("full short numbers day words roman stacked week year"),
+                "dateAt" => one("under above tl tr bl br"),
+                "dateFace" => one("own thin regular bold old"),
+                "drift" => one("just little far all"),
+                "idle" => one("rest charging always"),
                 "style" => one("glass thin serif outline stacked hour words orbits stars dots roman eclipse day"),
                 "power" => one("off number line fill colon moon stars orbit tide edge words scene"),
-                "nameInk" | "textInk" => matches!(v, Json::Num(n) if colour(*n) || [0., 1., 2.].contains(n)),
+                "nameInk" | "textInk" | "dateInk" => matches!(v, Json::Num(n) if colour(*n) || [0., 1., 2.].contains(n)),
                 "nightColour" => matches!(v, Json::Num(n) if colour(*n)),
                 "colours" => matches!(v, Json::Text(t) if t.split(',').all(|c| c.parse::<i32>().is_ok_and(|c| colour(c as f64)))),
                 k => k.starts_with("laptop"),
@@ -830,7 +894,7 @@ mod tests {
         let mut l = mine();
         for (i, w) in World::ALL.into_iter().enumerate() {
             l.world = w;
-            l.set_own(|o| *o = Own { style: Style::ALL[i], battery: Battery::ALL[i], x: 999 * (i as i32 - 5), y: 999 * (5 - i as i32), weight: 300, size: 170 });
+            l.set_own(|o| *o = Own { style: Style::ALL[i], battery: Battery::ALL[i], x: 999 * (i as i32 - 5), y: 999 * (5 - i as i32), weight: 300, size: 170, date: DateOwn { style: Dated::ALL[i % 9], at: [DateAt::Above, DateAt::LowRight][i % 2], face: DateFace::Old, size: 9 * i as i32, x: 401 * (i as i32 - 5), y: -299 * (i as i32 - 5), ink: [Ink::Soft, Ink::Own(0x123456)][i % 2] } });
             l.keep(None);
         }
         let f = write(&l.kit(), "laptop", 1, true);

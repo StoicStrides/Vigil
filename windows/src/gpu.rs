@@ -86,7 +86,7 @@ pub struct Gpu {
     pub gain: f32,
 
     corner: ID3D11VertexShader,
-    shades: [ID3D11PixelShader; 11],
+    shades: [ID3D11PixelShader; 12],
     layout: ID3D11InputLayout,
     corners: ID3D11Buffer,
     used: usize,
@@ -130,6 +130,7 @@ const BEND: usize = 7;
 const RIPPLE: usize = 8;
 const SWELL: usize = 9;
 const DUST: usize = 10;
+const HOLE: usize = 11;
 
 fn shader(entry: &str, model: PCSTR) -> Result<ID3DBlob> {
     let code = include_str!("shaders.hlsl");
@@ -156,6 +157,7 @@ fn upload(device: &ID3D11Device, i: &Image) -> Result<Texture> {
             Dots::Four => DXGI_FORMAT_R8G8B8A8_UNORM,
             Dots::Two => DXGI_FORMAT_R8G8_UNORM,
             Dots::One => DXGI_FORMAT_R8_UNORM,
+            Dots::Half => DXGI_FORMAT_R16G16B16A16_FLOAT,
         },
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
         Usage: D3D11_USAGE_IMMUTABLE,
@@ -200,7 +202,7 @@ impl Gpu {
             device.CreateInputLayout(&items, bytes(&code), Some(&mut layout))?;
         }
         let mut shades = vec![];
-        for entry in ["pic", "words", "plain", "moon", "shine", "glow", "thread", "bend", "ripple", "swell", "dust"] {
+        for entry in ["pic", "words", "plain", "moon", "shine", "glow", "thread", "bend", "ripple", "swell", "dust", "hole"] {
             let mut p = None;
             unsafe { device.CreatePixelShader(bytes(&shader(entry, s!("ps_4_0"))?), None, Some(&mut p))? };
             shades.push(p.unwrap());
@@ -862,6 +864,18 @@ impl Paper for Gpu {
             self.square(at, to, [0., 0., 1., 1.], GLOW, Some(&view), &Numbers { ink: inked(c, alpha), ..Default::default() });
         }
     }
+    fn gas(&mut self, pics: [Pic; 3], at: &Place, to: [f32; 4], t: f32, c: Rgb, white: Rgb, alpha: f32) {
+        let mut all = pics.iter().map(|p| self.loaded.get(p).map(|t| t.view.clone()));
+        let (Some(Some(glow)), Some(Some(place)), Some(Some(streaks))) = (all.next(), all.next(), all.next()) else { return };
+        unsafe {
+            self.context.PSSetShaderResources(1, Some(&[Some(place), Some(streaks)]));
+            self.context.PSSetSamplers(1, Some(&[Some(self.smooth[1].clone())]));
+        }
+        // One dot of the screen, as a part of how tall the picture is.
+        let dot = 1. / (to[3] * at.c.hypot(at.d)).abs().max(1.);
+        let n = Numbers { rows: [[c.0, c.1, c.2, 0.], [white.0, white.1, white.2, 0.], [0.; 4]], ink: [0., 0., 0., alpha], shape: [dot, 0., 0., 0.], lamp: [t, 0., 0., 0.], ..Default::default() };
+        self.square(at, to, [0., 0., 1., 1.], HOLE, Some(&glow), &n);
+    }
     fn oval(&mut self, at: &Place, x: f32, y: f32, rx: f32, ry: f32, c: Rgb, alpha: f32) {
         self.ring(at, x, y, rx, ry, 0., c, alpha);
     }
@@ -968,8 +982,8 @@ impl Paper for Gpu {
                 n.lamp[0] = count as f32;
                 RIPPLE
             }
-            Fx::Swell { t, foot, much } => {
-                n.lamp = [t, foot, much, 0.];
+            Fx::Swell { t, foot, much, alive } => {
+                n.lamp = [t, foot, much, alive];
                 SWELL
             }
             Fx::Dust { gone } => {

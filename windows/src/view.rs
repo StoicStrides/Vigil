@@ -5,9 +5,10 @@
 //! lively is a reaction to something, and then it stops.
 
 use crate::art::{Art, HOLE_Y};
+use crate::dates::{Date, Dated, Today};
 use crate::face::{self, Around, Battery, Charge, Shown, Style};
 use crate::geom::*;
-use crate::look::{Ink, Look, NightShow, Own, Pulse, Turn, When, SOFT_WHITE};
+use crate::look::{DateAt, DateFace, Drift, Ink, Look, NightShow, Own, Pulse, Rest, Turn, When, SOFT_WHITE};
 use crate::mail::Mail;
 use crate::paper::*;
 use crate::swim::*;
@@ -45,7 +46,7 @@ pub struct Now {
     pub past: i32,
     /// Whether it goes up to 24.
     pub day: bool,
-    pub date: String,
+    pub date: std::rc::Rc<Today>,
 }
 impl Now {
     pub fn text(&self) -> String {
@@ -187,7 +188,21 @@ pub struct View {
     amp: f32,
     phase: f32,
     high: f32,
+    /// The small movements (water, the light on the charging line, the gas round the black hole) have a clock of their own,
+    /// which slows to a stop before the screen rests and starts again as gently.
+    flow: f32,
     place: f32,
+    alive: f32,
+    /// How far the time itself has wandered, and where it is.
+    went: Option<(f32, f32)>,
+    rest: Option<(f32, f32)>,
+    /// Where the date is, and whether that's what's being moved.
+    dated: [f32; 4],
+    on_date: bool,
+    shifting: bool,
+    /// How much of the screen there is to use while the words for changing it are in the way.
+    lifted: Option<f32>,
+    floor: f32,
     grown: f32,
     /// Lighting up, and the light that runs across the numbers when something happens.
     lit: f32,
@@ -246,7 +261,7 @@ impl View {
         let v = View {
             look: Rc::new(look), learned: false, art: Art::new(), demo: false, asks: vec![], dark: false, most_frames: 120, editing: false, mail: vec![], stale: true, ones: vec![], waiting: 0,
             reading: None, opened: 0., page: None, scroll: 0., night: 0., k: 1., wide: 1000., tall: TALL, top: 0., size: (0., 0.), last: None, t: 0., noticed: f64::MIN, touched: f64::MIN,
-            started: false, amp: 1., phase, high: 1., place: 0., grown: 0., lit: 0., sweep: 2., sweep_way: 1, minute: -1, time: Now::default(), text: String::new(), was: Now::default(),
+            started: false, amp: 1., phase, high: 1., flow: 0., place: 0., alive: 1., went: None, rest: None, dated: [0.; 4], on_date: false, shifting: false, lifted: None, floor: TALL, grown: 0., lit: 0., sweep: 2., sweep_way: 1, minute: -1, time: Now::default(), text: String::new(), was: Now::default(),
             before: String::new(), change: 1., roam: None, side: false, menu: 0., menu_until: f64::MIN, buttons: vec![], next_id: 1, seed: 1, luck: Luck::new(5), charge: None, cell: 0., surged: -99.,
             rings: VecDeque::new(), sparks: vec![], finger: (0., 0.), meteor: 25., meteor_seed: 0, visitor: None, stir: 0., next_flash: 1.4, turn_of: usize::MAX, clock_at: (500., 306., 188.), points: vec![],
             from: None, pressed: None, down_at: 0., down: (0., 0.), last_y: 0., moved: 0, track: vec![], pinch: None, began: Own::default(),
@@ -333,7 +348,17 @@ impl View {
         self.restart();
     }
     /// Starts or stops changing it.
+    /// Keeps the time and the date above this height, in the screen's own dots, while they're being chosen. A finger that moves
+    /// one of them puts them back where they belong.
+    pub fn above(&mut self, y: Option<f32>) {
+        self.lifted = y.filter(|_| self.editing).map(|y| y / self.k - self.top);
+    }
+    /// Whether something's being moved about.
+    pub fn moving(&self) -> bool {
+        self.editing && (matches!(self.moved, 1 | 2) && self.lifted.is_none() && self.shifting || self.pinch.is_some())
+    }
     pub fn edit(&mut self, on: bool, now: f64) {
+        self.lifted = None;
         self.editing = on;
         self.menu_until = f64::MIN;
         self.pressed = None;
@@ -625,14 +650,14 @@ impl View {
     // Drawing
 
     fn shift(&self) -> f32 {
-        roam::x(self.minute.max(0) as f64) * trees::room(self.wide)
+        roam::x(self.minute.max(0) as f64) * trees::room(self.wide) * if self.look.drift == Drift::Just { 0.4 } else { 1. }
     }
     /// Where the time is, and how wide, for the moths.
     fn home(&self) -> (f32, f32, f32) {
         let own = self.look.own();
         let (y, size) = self.look.world.scene().clock;
-        let (dx, dy) = self.roam.unwrap_or_default();
-        (self.wide / 2. + dx + own.x as f32, y + dy + own.y as f32, 2.35 * size * own.size as f32 / 100.)
+        let (x, y) = self.rest.unwrap_or((self.wide / 2. + own.x as f32, y + own.y as f32));
+        (x, y, 2.35 * size * own.size as f32 / 100.)
     }
 
     /// Draws everything, and says how soon it needs to be drawn again.
@@ -691,6 +716,13 @@ impl View {
         let night_level = look.night_level as f32 / 100.;
 
         // The battery, and how brightly the scene burns if that's what shows it.
+        let gentle = self.gentle();
+        self.alive = ease(self.alive, gentle as i32 as f32, dt, 1.1);
+        if (self.alive - gentle as i32 as f32).abs() < 0.004 {
+            self.alive = gentle as i32 as f32;
+        }
+        self.flow = (self.flow + dt * self.alive) % ROUND;
+        self.place = (self.place + dt * self.alive) % crate::art::GAS_ROUND;
         let since = t - self.surged;
         let when = |c: Charge| match look.when {
             When::Always => true,
@@ -728,22 +760,60 @@ impl View {
         let (home_y, home_size) = world.scene().clock;
         let across = own.style.fit() * if own.style == Style::Glass { self.art.across(own.weight, &self.text).max(0.1) } else { own.style.across() };
         let big = (home_size * own.size as f32 / 100.).min((self.wide - 30.) / across);
-        let (rx, ry) = roam::reach(world.hole());
-        let rx = if world.hole() { rx } else { rx.min((self.wide - across * big) / 2. - 14.).max(0.) };
-        let goal = (roam::x(clock.minute) * rx, roam::y(clock.minute) * ry);
-        let (dx, dy) = match self.roam {
-            // Between minutes it only creeps, so that it never jumps while you're looking at it.
+        let drift = look.drift;
+        let (rx, ry) = roam::reach(drift, world.hole());
+        let free = ((self.wide - across * big) / 2. - 14.).max(0.);
+        let rx = if world.hole() { rx } else { rx.min(free) };
+        // Between minutes it only creeps, so that it never jumps while you're looking at it.
+        let creep = |was: Option<(f32, f32)>, goal: (f32, f32)| match was {
             Some((x, y)) if dt > 0. && (goal.0 - x).abs() < 4. && (goal.1 - y).abs() < 4. => {
-                let most = 0.6 * dt;
+                // However long it's been resting since the last time it was drawn.
+                let most = 0.6 * gone.min(20.) as f32;
                 (x + (goal.0 - x).clamp(-most, most), y + (goal.1 - y).clamp(-most, most))
             }
             _ => goal,
         };
+        let (dx, dy) = creep(self.roam, (roam::x(clock.minute) * rx, roam::y(clock.minute) * ry));
         self.roam = Some((dx, dy));
         let span = self.span();
-        let edge = (across * big * 0.3).clamp(60., self.wide / 2.);
-        let rest_x = (self.wide / 2. + dx + own.x as f32).clamp(edge, self.wide - edge);
-        let rest_y = (lerp(home_y, TALL * 0.49, self.high) + dy + own.y as f32).clamp(span.0 + 62., span.1 - 62.);
+        // How far it reaches up and down, with what's under it.
+        let up = big * own.style.fit() * if own.style == Style::Stacked { 0.72 } else { 0.40 };
+        let under = if own.battery.under() { (big * 0.20).max(26.) } else { 0. } + if look.date && own.date.at == DateAt::Under && own.date.y < 60 { self.date_z() * 4.7 * (own.date.style == Dated::Stacked) as i32 as f32 + self.date_z() * 1.9 * (own.date.style != Dated::Stacked) as i32 as f32 } else { 0. };
+        let down = big * own.style.fit() * own.style.foot() + under;
+        let goal = self.lifted.unwrap_or(span.1).clamp(span.0 + 200., span.1);
+        self.floor = ease(self.floor.min(span.1), goal, dt, 7.);
+        if (self.floor - goal).abs() < 0.4 {
+            self.floor = goal;
+        }
+        let low = match world {
+            World::Gale => wild::HORIZON - 5.,
+            World::Clouds => 505.,
+            _ => span.1,
+        }
+        .min(self.floor);
+        let (top, bottom) = (span.0 + (up + 12.).max(62.), (low - down - 8.).min(span.1 - 62.));
+        let (tx, ty) = roam::time(drift, clock.minute);
+        // All over the screen, or around where it's been put.
+        let all = drift == Drift::All;
+        let mid = (top.min(bottom) + bottom) / 2.;
+        let (far_x, far_y) = match drift {
+            Drift::All => (free, (bottom - mid).max(0.)),
+            Drift::Far => (free.min(170.), 80.),
+            _ => (rx, ry),
+        };
+        let (wx, wy) = creep(self.went, (tx * far_x, ty * far_y));
+        self.went = Some((wx, wy));
+        let edge = if matches!(drift, Drift::All | Drift::Far) { self.wide / 2. - free } else { across * big * 0.3 }.clamp(60., self.wide / 2.);
+        // If it's right up against something, it moves over first, so that there's always room to wander.
+        let inside = |v: f32, lo: f32, hi: f32, by: f32, most: f32| {
+            let room = ((hi - lo) / 2.).max(0.);
+            let k = if most > room { room / most } else { 1. };
+            v.clamp(lo.min(hi) + most * k, hi.max(lo) - most * k) + by * k
+        };
+        let rest_x = if all { self.wide / 2. + wx } else { inside(self.wide / 2. + own.x as f32, edge, self.wide - edge, wx, far_x) };
+        let y = lerp(home_y, TALL * 0.49, self.high) + own.y as f32;
+        let rest_y = if all { mid + wy } else { inside(y, (span.0 + 62.).min(bottom), bottom, wy, far_y) };
+        self.rest = Some((rest_x, rest_y));
         let cx = lerp(rest_x, self.wide - 92., o);
         let cy = lerp(rest_y, 56., o);
         let size = lerp(big, 54., o);
@@ -791,10 +861,6 @@ impl View {
             }
         }
         if matches!(world, World::Hole | World::Orbit) {
-            if want > 0. || self.amp > 0. || look.moving && company {
-                // Six pictures of the gas, 3.2 seconds each, and then the first again.
-                self.place = (self.place + dt) % 19.2;
-            }
             let cities = if look.daylight { sky::dark(clock.hours()) } else { 1. };
             let plain = tint(hue, by, 0., 1.);
             let bright = (level * burn + 0.4 * flare).min(1.);
@@ -827,7 +893,7 @@ impl View {
         if world == World::Koi {
             let k = shown * lerp(1., 0.3, o) * dim * burn;
             let rings = &self.rings;
-            wild::pads(d.c, &at, wide, t, dx, dy, &tint(hue, by, 0., 0.60 * k), &tint(hue, by, 0., 0.66 * k), &|x, y| push(rings, t, x, y));
+            wild::pads(d.c, &at, wide, self.flow, dx, dy, &tint(hue, by, 0., 0.60 * k), &tint(hue, by, 0., 0.66 * k), &|x, y| push(rings, t, x, y));
         }
         if habitat == Habitat::Pond {
             self.circles(&mut d);
@@ -846,7 +912,7 @@ impl View {
             d.c.sheet();
             self.show(&mut d, level, 1., false, clock);
             let foot = cy + size * own.style.fit() * if own.style == Style::Stacked { 0.62 } else { 0.36 };
-            d.c.lay(&at, &Fx::Swell { t, foot, much: 0.30 * (1. - o) * shown });
+            d.c.lay(&at, &Fx::Swell { t: self.flow, foot, much: 0.30 * (1. - o) * shown, alive: self.alive });
         }
         let fill = if own.battery == Battery::Fill { lerp(1., full, self.cell) } else { 1. };
         let burns = matches!(world, World::Deep | World::Moths) || matches!(habitat, Habitat::Sea | Habitat::Storm);
@@ -858,7 +924,7 @@ impl View {
         self.show(&mut d, (bright + 0.35 * flare).min(1.), fill, true, clock);
         if let Some(charge) = self.charge.filter(|_| self.cell > 0.01 && open < 1.) {
             let b = if own.battery == Battery::Colon && !own.style.dots() { Battery::Line } else { own.battery };
-            let a = Around { x: cx, y: cy, z: size * own.style.fit(), foot: own.style.foot(), wide, span, roam: (dx / rx.max(1.), dy / ry), t };
+            let a = Around { x: cx, y: cy, z: size * own.style.fit(), foot: own.style.foot(), wide, span, roam: (dx / rx.max(1.), dy / ry), t: self.flow, alive: self.alive };
             let colour = hue.times(bright.min(1.) * self.cell * (1. - open));
             face::battery(d.c, &at, b, own.style, Charge { level: full, ..charge }, &a, colour);
         }
@@ -900,6 +966,28 @@ impl View {
         self.ones.iter_mut().for_each(|o| d.tag(o));
     }
 
+    /// Whether the small movements should be going on: while somebody's here, or all the time if you'd rather.
+    fn gentle(&self) -> bool {
+        let l = &self.look;
+        let rest = match l.rest {
+            Rest::Rest => false,
+            Rest::Charging => self.charge.is_some_and(|c| c.charging),
+            Rest::Always => true,
+        };
+        rest || l.moving && (self.reading.is_some() || self.ones.iter().any(One::here))
+    }
+    /// Whether there's anything of that sort to see.
+    fn small(&self) -> bool {
+        let moves = match self.look.own().battery {
+            Battery::Line => self.charge.is_some_and(|c| c.charging),
+            b => matches!(b, Battery::Stars | Battery::Tide | Battery::Fill),
+        };
+        matches!(self.look.world, World::Gale | World::Hole | World::Great | World::Koi) || self.cell > 0.01 && moves
+    }
+    fn date_z(&self) -> f32 {
+        self.look.own().date.size as f32 * 0.22
+    }
+
     /// Works out how soon to draw again.
     fn pace(&self, now: f64, want: f32, company: bool, clock: &Now) -> Pace {
         let l = &self.look;
@@ -916,6 +1004,7 @@ impl View {
             || !self.sparks.is_empty()
             || world == World::Forest && between(self.grown)
             || between(self.menu)
+            || (self.floor - self.lifted.unwrap_or(1e6).clamp(self.span().0 + 200., self.span().1)).abs() > 0.4
             || self
                 .ones
                 .iter()
@@ -936,13 +1025,16 @@ impl View {
             l.moving && company || self.ones.iter().any(|o| o.tag < 1. || !l.moving && entering(&o.swim, self.wide))
         };
         // Moths that have settled only breathe, which doesn't need every frame that the screen has.
-        let calm = !settling && self.reading.is_none() && world.scene().habitat == Habitat::Moth && !self.ones.iter().any(|o| o.swim.flying);
+        let still = self.small() && (self.gentle() || self.alive > 0.);
+        let calm = !still && !settling && self.reading.is_none() && world.scene().habitat == Habitat::Moth && !self.ones.iter().any(|o| o.swim.flying);
         let most = l.frames.min(self.most_frames);
         let fps = if lively {
             120
-        } else if settling || busy || self.reading.is_some() || self.menu > 0. {
+        } else if settling || busy || self.reading.is_some() || self.menu > 0. || still {
             if calm && self.menu == 0. {
                 most.min(30)
+            } else if still && !(settling || busy || self.reading.is_some() || self.menu > 0.) {
+                most.min(60)
             } else {
                 most
             }
@@ -997,7 +1089,8 @@ impl View {
         let eye = wild::EYES[me.map_or(0, |o| o.swim.slot) % 4];
         let drag = me.map_or(0., |o| o.drag);
         let t = self.t;
-        let breath = 1. - 0.022 * (1. + (t * 0.55).sin());
+        let flow = self.flow;
+        let breath = 1. - 0.022 * (1. + (flow * 0.55).sin());
         let z = wild::GREAT * lerp(1., wild::CLOSER, e) * (d.wide / 1000.).clamp(0.62, 1.);
         let ox = lerp(d.wide / 2. + d.dx * 0.7, d.wide * 0.215 - eye.0 * breath * z, e) + drag * e;
         let oy = lerp(331. + d.dy * 0.6, 312. - eye.1 * z, e);
@@ -1013,7 +1106,7 @@ impl View {
             let gone = if o.here() { 0. } else { soft(o.out) };
             let hidden = if d.look.night_show == NightShow::Nothing { 1. - d.night } else { 1. };
             let a = o.glow * (1. - gone) * (1. - soft(o.push)) * hidden;
-            let swell = lerp(0.80 + 0.20 * (t * 0.42 + slot as f32 * 1.9).sin(), 1., soft(o.read));
+            let swell = lerp(0.80 + 0.20 * (flow * 0.42 + slot as f32 * 1.9).sin(), 1., soft(o.read));
             let blink = (t * 0.19 + slot as f32 * 0.37).rem_euclid(1.) / 0.045;
             let blink = if blink < 1. { (blink * PI).sin() } else { 0. };
             // It looks at your finger, for as long as it's there.
@@ -1198,7 +1291,7 @@ impl View {
 
     /// The time, in whichever style it has, and the small print under it. [fill] is how far up it's lit, and [front] is
     /// false for its reflection.
-    fn show(&self, d: &mut Drawing, level: f32, fill: f32, front: bool, clock: &Now) {
+    fn show(&mut self, d: &mut Drawing, level: f32, fill: f32, front: bool, clock: &Now) {
         let own = d.look.own();
         let (x, y, size) = (d.cx, d.cy, self.clock_at.2);
         let calm = if d.look.world == World::Forest { lerp(level, 1., 0.35 * (1. - d.night)) } else { level };
@@ -1258,12 +1351,60 @@ impl View {
             }
         }
         if front && d.look.date && d.open < 1. {
-            let small = if size < 110. { 15. } else { 20. } * d.look.text_size as f32 / 100.;
-            let card = d.c.words(&clock.date, Font::Regular, small);
-            let below = if self.cell > 0.1 && own.battery.under() { (size * 0.20).max(26.) } else { 0. };
-            let line = y + size * own.style.fit() * own.style.foot() + below + small;
-            d.c.card(&card, &d.at, 0, 9, x - card.w / 2., line - card.base, d.hue, k * 0.84 * (1. - d.open) * soft(self.lit * 2. - 1.));
+            self.date(d, clock, k * 0.84 * (1. - d.open) * soft(self.lit * 2. - 1.));
         }
+    }
+
+    /// The date, wherever it's been put. Anywhere that isn't by the time, it wanders by itself.
+    fn date(&mut self, d: &mut Drawing, clock: &Now, k: f32) {
+        let own = d.look.own();
+        let (x, y, size, o) = (d.cx, d.cy, self.clock_at.2 * own.style.fit(), own.date);
+        let font = match o.face {
+            DateFace::Own => None,
+            DateFace::Thin => Some(Font::Thin),
+            DateFace::Regular => Some(Font::Regular),
+            DateFace::Bold => Some(Font::Medium),
+            DateFace::Old => Some(Font::Serif),
+        };
+        let date = Date { style: o.style, today: &clock.date, font, z: self.date_z() };
+        let (half, tall) = (date.half(d.c), date.tall());
+        let (mx, my) = match d.look.drift {
+            Drift::Just => (9., 7.),
+            Drift::Little => (28., 16.),
+            _ => (80., 40.),
+        };
+        // It creeps with the minutes, as everything does.
+        let (rx, ry) = ((roam::x(clock.minute + 37.) + 1.) * mx, (roam::y(clock.minute + 19.) + 1.) * my);
+        let (top, bottom) = d.span;
+        let (left, right, high, low) = (30. + half + rx, d.wide - 30. - half - rx, top + 22. + ry, bottom - 22. - tall - ry);
+        let (px, py) = match o.at {
+            DateAt::Under => {
+                let below = if self.cell > 0.1 && own.battery.under() { (self.clock_at.2 * 0.20).max(26.) } else { 0. };
+                (x, y + size * own.style.foot() + below + 5.)
+            }
+            DateAt::Above => {
+                let up = match own.style {
+                    Style::Stacked => 0.82,
+                    Style::Day => 0.64,
+                    _ => 0.46,
+                };
+                (x, y - size * up - tall - 5.)
+            }
+            DateAt::TopLeft => (left, high),
+            DateAt::TopRight => (right, high),
+            DateAt::LowLeft => (left, low),
+            DateAt::LowRight => (right, low),
+        };
+        let edge = (half + 8.).min(d.wide / 2.);
+        let px = (px + o.x as f32).clamp(edge, d.wide - edge);
+        let py = (py + o.y as f32).min(bottom.min(self.floor) - tall - 6.).max(top + 6.);
+        let ink = match o.ink {
+            Ink::Own(c) => blend(rgb(c), d.hue, d.night),
+            Ink::Soft => blend(rgb(SOFT_WHITE), d.hue, d.night),
+            _ => d.hue,
+        };
+        date.draw(d.c, &d.at, px, py, ink, k);
+        self.dated = [px - half, py, px + half, py + tall];
     }
 
     fn glass(&self, d: &mut Drawing, size: f32, k: f32, front: bool, column: Option<f32>, beat: f32) {
@@ -1458,6 +1599,9 @@ impl View {
         self.pinch = None;
         if self.editing {
             self.began = self.look.own();
+            let (sx, sy) = self.stage(x, y);
+            let b = self.dated;
+            self.on_date = self.look.date && sx > b[0] - 20. && sx < b[2] + 20. && sy > b[1] - 14. && sy < b[3] + 16.;
             return;
         }
         let (sx, sy) = self.stage(x, y);
@@ -1492,6 +1636,13 @@ impl View {
             }
             // Near the middle it settles into place.
             let settle = |v: f32, near: i32| if v.round().abs() < near as f32 { 0 } else { v.round() as i32 };
+            self.lifted = None;
+            self.shifting = true;
+            if self.on_date {
+                let was = self.began.date;
+                let (ax, ay) = (settle(was.x as f32 + dx / k, 10), settle(was.y as f32 + dy / k, 9));
+                return self.change(|o| (o.date.x, o.date.y) = (ax, ay));
+            }
             let (ax, ay) = (settle(self.began.x as f32 + dx / k, 10), settle(self.began.y as f32 + dy / k, 9));
             return self.change(|o| (o.x, o.y) = (ax, ay));
         }
@@ -1529,9 +1680,11 @@ impl View {
         if !self.editing || apart < 1. {
             return None;
         }
-        let size = self.look.own().size;
-        let (from, size) = *self.pinch.get_or_insert((apart, size));
-        self.change(|o| o.size = (size as f32 * apart / from) as i32)
+        let own = self.look.own();
+        let date = self.on_date;
+        let (from, size) = *self.pinch.get_or_insert((apart, if date { own.date.size } else { own.size }));
+        let size = (size as f32 * apart / from) as i32;
+        self.change(|o| if date { o.date.size = size } else { o.size = size })
     }
     /// A wheel, or two fingers on a touchpad, does the same.
     pub fn wheel(&mut self, by: f32, now: f64) -> Option<Look> {
@@ -1563,6 +1716,7 @@ impl View {
             self.asks.push(Ask::Edit);
         }
         self.pinch = None;
+        self.shifting = false;
         if self.editing || self.moved == 3 {
             self.from = None;
             return;
@@ -2101,8 +2255,8 @@ impl Drawing<'_> {
                     under
                 }
             }
-            Habitat::Storm if world == World::Gale => 377. + self.dy * 0.3 - 25. * o.line as f32,
-            Habitat::Storm => 536. + self.dy * 0.3 + 25. * o.line as f32,
+            Habitat::Storm if world == World::Gale => 375. + self.dy * 0.3 - 25. * o.line as f32,
+            Habitat::Storm => 534. + self.dy * 0.4 + 25. * o.line as f32,
             Habitat::Pond => (o.y + 38. + 70. * o.swim.heading.sin().abs() * o.close).clamp(top + 26., low - 16.),
             Habitat::Moth if world == World::Great => {
                 let up = o.swim.slot < 2;
@@ -2179,7 +2333,7 @@ mod tests {
     fn clock(now: f64) -> Now {
         let minute = 29_700_000. + now / 60.;
         let m = minute as i64;
-        Now { minute, hour: (m / 60 % 24) as i32, past: (m % 60) as i32, day: true, date: "Monday 28 December".into() }
+        Now { minute, hour: (m / 60 % 24) as i32, past: (m % 60) as i32, day: true, date: crate::dates::sample().into() }
     }
     impl Test {
         fn new(world: World, people: usize) -> Test {
@@ -2428,6 +2582,76 @@ mod tests {
             assert!((r.0 - was.0).abs() < 0.02 && (r.1 - was.1).abs() < 0.02, "{was:?} to {r:?}");
             was = r;
         }
+    }
+
+    #[test]
+    fn however_far_it_drifts_it_stays_on_the_screen_and_never_jumps() {
+        for (i, drift) in [Drift::Just, Drift::Little, Drift::Far, Drift::All].into_iter().enumerate() {
+            for world in [World::Ocean, World::Gale, World::Hole, World::Clouds] {
+                let mut t = Test::new(world, 0);
+                t.change(|l| {
+                    (l.drift, l.date) = (drift, true);
+                    l.set_own(|o| (o.style, o.battery, o.date.style, o.date.at) = (Style::ALL[i * 3], Battery::Line, Dated::ALL[i * 2], [DateAt::Under, DateAt::LowRight][i % 2]));
+                });
+                t.run(20.);
+                let (mut seen, mut was) = ([(1e6f32, -1e6f32); 2], t.v.rest.unwrap());
+                for m in 0..900 {
+                    // A minute goes by, with long enough at the start of it to creep to where it's going.
+                    t.now = ((t.now / 60.).floor() + 1.) * 60.;
+                    t.run(8.);
+                    let at = t.v.rest.unwrap();
+                    assert!((at.0 - was.0).abs() < 4. && (at.1 - was.1).abs() < 4., "{drift:?} jumped from {was:?} to {at:?} at {m}");
+                    was = at;
+                    seen = [(seen[0].0.min(at.0), seen[0].1.max(at.0)), (seen[1].0.min(at.1), seen[1].1.max(at.1))];
+                    let b = t.v.dated;
+                    assert!(b[0] > 0. && b[2] < t.v.wide && b[1] > 0. && b[3] < 625., "{drift:?} {world:?} {b:?}");
+                }
+                let far = seen.map(|s| s.1 - s.0);
+                let least = [20., 60., 150., 150.][i];
+                assert!(far[0] >= least && far[1] >= 14., "{drift:?} {world:?} only went {far:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn small_movements_settle_or_carry_on() {
+        for world in [World::Gale, World::Hole, World::Koi, World::Great] {
+            let mut t = Test::new(world, 0);
+            t.v.power(Some(Charge { level: 0.6, charging: true, minutes: None, held: false }));
+            t.change(|l| l.set_own(|o| o.battery = Battery::Line));
+            t.run(40.);
+            assert_eq!((0., 0), (t.v.alive, t.v.pace(t.now, 0., false, &clock(t.now)).fps), "{world:?} rests");
+            let was = t.v.flow;
+            t.change(|l| l.rest = Rest::Charging);
+            t.run(20.);
+            assert!(t.v.alive == 1. && t.v.flow != was && t.v.pace(t.now, 0., false, &clock(t.now)).fps == 60, "{world:?} carries on");
+            t.v.power(Some(Charge { level: 0.6, charging: false, minutes: None, held: false }));
+            t.run(20.);
+            assert_eq!(0., t.v.alive, "{world:?} settles when it's unplugged");
+        }
+    }
+
+    #[test]
+    fn the_date_can_be_dragged_by_itself() {
+        let mut t = Test::new(World::Ocean, 0);
+        t.change(|l| {
+            l.date = true;
+            l.set_own(|o| o.date.at = DateAt::TopLeft);
+        });
+        t.run(5.);
+        t.v.edit(true, t.now);
+        t.frame();
+        let (b, k, top) = (t.v.dated, t.v.k, t.v.top);
+        let at = ((b[0] + b[2]) / 2. * k, ((b[1] + b[3]) / 2. + top) * k);
+        t.v.press(at.0, at.1, t.now);
+        let l = t.v.drag(at.0 + 200. * k, at.1 + 150. * k, 20., t.now).unwrap();
+        assert_eq!(((200, 150), (0, 0)), ((l.own().date.x, l.own().date.y), (l.own().x, l.own().y)));
+        assert!(t.v.moving());
+        t.v.lift(at.0, at.1, 20., t.now);
+        assert!(!t.v.moving());
+        t.v.press(500. * k, 200. * k, t.now);
+        let l = t.v.drag(560. * k, 200. * k, 20., t.now).unwrap();
+        assert_eq!((60, 0), (l.own().x, l.own().date.x), "anywhere else moves the time");
     }
 
     #[test]

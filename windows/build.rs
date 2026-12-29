@@ -14,7 +14,8 @@ fn main() {
         for f in fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
             let path = f.unwrap().path();
             let file = path.file_name().unwrap().to_str().unwrap().to_string();
-            let Some(stem) = file.strip_suffix(".webp") else { continue };
+            // Everything's a picture but one, which says where each point of the black hole's picture sees its disc.
+            let Some(stem) = file.strip_suffix(".webp").or(file.strip_suffix(".bin")) else { continue };
             let name = format!("{name}/{stem}");
             if !all.iter().any(|a| a.0 == name) {
                 all.push((name, path.canonicalize().unwrap().to_str().unwrap().to_string(), ours));

@@ -420,6 +420,8 @@ pub struct Around {
     /// How far everything has wandered, from -1 to 1 each way.
     pub roam: (f32, f32),
     pub t: f32,
+    /// How much the small movements are going on. They settle before the screen rests.
+    pub alive: f32,
 }
 
 /// The battery on its own, around the time.
@@ -437,10 +439,10 @@ pub fn battery(c: &mut dyn Paper, at: &Place, b: Battery, style: Style, charge: 
             let r = z * 1.05;
             c.joined(at, &[[x - r, low], [x + r, low]], 1.8, colour.times(0.24), 1.);
             c.joined(at, &[[x - r, low], [x - r + 2. * r * l, low]], 1.8, colour, 1.);
-            if charge.charging {
-                let k = (t / 2.6).rem_euclid(1.);
+            if charge.charging && a.alive > 0.01 {
+                let k = (t * 2.417 / TAU).rem_euclid(1.);
                 let r2 = 1.7 + 1.2 * (k * PI).sin();
-                c.oval(at, x - r + 2. * r * l * k, low, r2, r2, colour, 1.);
+                c.oval(at, x - r + 2. * r * l * k, low, r2, r2, colour.times(a.alive), 1.);
             }
         }
         Battery::Moon => {
@@ -462,7 +464,8 @@ pub fn battery(c: &mut dyn Paper, at: &Place, b: Battery, style: Style, charge: 
             for i in 0..10 {
                 let on = (i as f32) < l * 10.;
                 let [px, by] = place(i);
-                let k = if on { 0.68 + 0.32 * (t * (1. + chance(i)) + i as f32 * 2.).sin() } else { 0.18 };
+                let pace = ((1. + chance(i)) * 1000.).floor() / 1000.;
+                let k = if on { lerp(0.84, 0.68 + 0.32 * (t * pace + i as f32 * 2.).sin(), a.alive) } else { 0.18 };
                 let r = if on { 1.7 + 1.5 * chance(i + 5) } else { 1.2 };
                 c.oval(at, px, by, r, r, colour.times(k), 1.);
             }
@@ -493,7 +496,7 @@ pub fn battery(c: &mut dyn Paper, at: &Place, b: Battery, style: Style, charge: 
                 let along: Vec<[f32; 2]> = (0..=110)
                     .map(|i| {
                         let px = i as f32 / 110. * (wide + 8.) - 4.;
-                        [px, level + k * 9. + (px * 0.016 + t * (0.8 - k * 0.2) + k + a.roam.0 * 2.4).sin() * (4. + k)]
+                        [px, level + k * 9. + (px * 0.016 + t * (0.8 - k * 0.2) + k + a.roam.0 * 2.4).sin() * (4. + k) * lerp(0.35, 1., a.alive)]
                     })
                     .collect();
                 c.ribbon(at, &along, 1.5, false, colour.times([0.62, 0.27, 0.14][j]), 1.);
@@ -563,7 +566,7 @@ mod tests {
             for b in Battery::ALL {
                 for level in [0., 0.03, 0.5, 1.] {
                     let mut c = Nothing::default();
-                    let a = Around { x: 500., y: 312., z: 188., foot: style.foot(), wide: 1000., span: (0., 625.), roam: (1., -1.), t: 9. };
+                    let a = Around { x: 500., y: 312., z: 188., foot: style.foot(), wide: 1000., span: (0., 625.), roam: (1., -1.), t: 9. , alive: 1. };
                     battery(&mut c, &Place::HERE, *b, *style, Charge { level, charging: true, minutes: Some(20), held: false }, &a, Rgb::WHITE);
                     let nothing = matches!(b, Battery::Off | Battery::Fill | Battery::Scene | Battery::Colon);
                     assert_eq!(nothing, c.drawn == 0, "{b:?}");

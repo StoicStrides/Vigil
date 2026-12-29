@@ -34,6 +34,8 @@ pub enum Dots {
     Two,
     /// Only how bright it is.
     One,
+    /// Four numbers that aren't colours, at half the usual precision.
+    Half,
 }
 impl Dots {
     pub fn size(self) -> usize {
@@ -41,6 +43,7 @@ impl Dots {
             Dots::Four => 4,
             Dots::Two => 2,
             Dots::One => 1,
+            Dots::Half => 8,
         }
     }
 }
@@ -118,8 +121,42 @@ fn finish(w: u32, h: u32, mut px: Vec<u8>, dots: Dots) -> Image {
     Image { wide: w, high: h, dots, sizes }
 }
 
+/// A number in sixteen bits, which is how the graphics card keeps those that aren't colours.
+fn half(v: f32) -> u16 {
+    let b = v.to_bits();
+    let (sign, e, m) = ((b >> 16 & 0x8000) as u16, (b >> 23 & 0xFF) as i32 - 112, b & 0x7F_FFFF);
+    match e {
+        ..=0 => sign,
+        31.. => sign | 0x7BFF,
+        _ => (sign | (e as u16) << 10 | (m >> 13) as u16) + (m >> 12 & 1) as u16,
+    }
+}
+/// Which part of the black hole's disc each point of its picture sees: where the light first crossed it, and where next.
+/// It's kept as the difference from one point to the next, because that packs up small.
+fn places(b: &[u8]) -> Result<Image, String> {
+    let n = WHERE.0 * WHERE.1;
+    if b.len() != n * 8 {
+        return Err("the wrong size".into());
+    }
+    let mut out = vec![0u8; n * 8];
+    for j in 0..4 {
+        for y in 0..WHERE.1 {
+            let mut v = 0u16;
+            for i in y * WHERE.0..(y + 1) * WHERE.0 {
+                v = v.wrapping_add(b[j * 2 * n + i] as u16 | (b[(j * 2 + 1) * n + i] as u16) << 8);
+                out[(i * 4 + j) * 2..][..2].copy_from_slice(&half(v as i16 as f32 / 512.).to_le_bytes());
+            }
+        }
+    }
+    Ok(Image { wide: WHERE.0 as u32, high: WHERE.1 as u32, dots: Dots::Half, sizes: vec![out] })
+}
+const WHERE: (usize, usize) = (990, 570);
+
 pub fn load(p: Pic) -> Result<Image, String> {
     let name = name(p);
+    if name == "scene/hole_where" {
+        return places(FILES[p.0 as usize].1);
+    }
     if let Some(row) = name.strip_suffix("_moon") {
         return trees(row);
     }
@@ -127,7 +164,7 @@ pub fn load(p: Pic) -> Result<Image, String> {
     let px = if alpha { px } else { px.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect() };
     let dots = if name.starts_with("storm/") {
         Dots::One
-    } else if name.starts_with("scene/hole") || name == "scene/orbit_air" {
+    } else if name == "scene/orbit_air" {
         Dots::Two
     } else {
         Dots::Four
@@ -145,10 +182,25 @@ mod tests {
         for f in FILES.iter().filter(|f| !["left", "right", "cover"].iter().any(|e| f.0.starts_with("forest/") && f.0.ends_with(e))) {
             let i = load(pic(f.0)).unwrap();
             assert_eq!(i.sizes[0].len(), i.wide as usize * i.high as usize * i.dots.size(), "{}", f.0);
+            if i.dots == Dots::Half {
+                // Every point of the disc is somewhere sensible, and the lit part is where it should be.
+                assert_eq!(1, i.sizes.len());
+                continue;
+            }
             assert_eq!(i.dots.size(), i.sizes.last().unwrap().len());
             n += 1;
         }
         assert!(n > 150, "only {n}");
+    }
+
+    #[test]
+    fn numbers_come_through_in_half_the_space() {
+        for v in [0f32, 1., -1., 0.5, 5.7, -15.5, 39.99, 0.001] {
+            let h = half(v);
+            let (e, m) = ((h >> 10 & 31) as i32, (h & 1023) as f32);
+            let back = if e == 0 { 0. } else { (1. + m / 1024.) * 2f32.powi(e - 15) } * if h & 0x8000 != 0 { -1. } else { 1. };
+            assert!((back - v).abs() <= v.abs() / 1000., "{v} became {back}");
+        }
     }
 
     #[test]

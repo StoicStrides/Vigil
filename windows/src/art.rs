@@ -41,11 +41,13 @@ pub struct Art {
     globe: Globe,
     towns: Pic,
     air: Pic,
-    hole: Vec<Pic>,
+    hole: [Pic; 3],
     pub rows: [Pic; 3],
     points: Vec<[f32; 2]>,
 }
 
+/// After this long the gas is back where it began.
+pub const GAS_ROUND: f32 = 1152.;
 /// The black hole is this much bigger than on the phone, and this is where its middle is.
 pub const HOLE: f32 = 1.2;
 pub const HOLE_Y: f32 = 300.;
@@ -89,7 +91,7 @@ impl Art {
             globe: Globe::new(),
             towns: pics::pic("scene/orbit_towns"),
             air: pics::pic("scene/orbit_air"),
-            hole: (0..6).map(|i| pics::pic(&format!("scene/hole_{i}"))).collect(),
+            hole: ["scene/hole_glow", "scene/hole_where", "scene/hole_gas"].map(pics::pic),
             rows: ["back", "mid", "front"].map(|r| pics::pic(&format!("forest/{r}_moon"))),
             points: vec![],
         }
@@ -271,7 +273,7 @@ impl Art {
     /// [plain] keeps the picture's own colours, and [glass] turns it into the clock's.
     #[allow(clippy::too_many_arguments)]
     pub fn scenery(&self, c: &mut dyn Paper, at: &Place, world: World, wide: f32, t: f32, dx: f32, dy: f32, level: f32, alpha: f32, flipped: bool, cities: f32, plain: &Tint, glass: &Tint) {
-        if alpha < 0.01 {
+        if alpha < 0.002 {
             return;
         }
         let mid = wide / 2. + dx;
@@ -297,13 +299,8 @@ impl Art {
             }
             let at = at.shift(mid, HOLE_Y + dy).scale(if flipped { -HOLE } else { HOLE }, HOLE);
             let to = [-389.4, -224.2, 778.8, 448.4];
-            let f = (t / 3.2).rem_euclid(6.);
-            let (i, k) = (f as usize % 6, f.fract());
-            let a = alpha * lerp(0.34, 0.80, level);
-            c.pic(self.hole[i], &at, to, &glass.at(a));
-            if k > 0.02 {
-                c.pic(self.hole[(i + 1) % 6], &at, to, &glass.at(a * k));
-            }
+            let side = |i: usize| Rgb(glass.m[0][i], glass.m[1][i], glass.m[2][i]);
+            c.gas(self.hole, &at, to, t, side(0), side(1), alpha * lerp(0.34, 0.80, level));
         }
     }
 }

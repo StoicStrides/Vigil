@@ -1,13 +1,15 @@
 //! Pictures of every screen, for looking at when there's no laptop to hand. They're drawn by the same code as the real thing.
 
+use crate::dates::Dated;
 use crate::edit::Edit;
 use crate::face::{Battery, Charge, Style};
 use crate::gpu::Gpu;
-use crate::look::{Dim, Ink, Look, NightShow, Pulse, Turn};
+use crate::look::{DateAt, Dim, Drift, Ink, Look, NightShow, Pulse, Turn};
 use crate::mail::{samples, Mail};
 use crate::page::{Asked, Facts, Sheet};
 use crate::panel::Panel;
 use crate::swim::{Habitat, World};
+use crate::shell;
 use crate::view::{Now, View};
 use std::path::Path;
 use windows::core::Result;
@@ -91,12 +93,22 @@ fn list(only: Option<&str>) -> Vec<Shot> {
             });
         }
     }
-    for tab in 0..8 {
-        let w = [World::Forest, World::Ocean, World::Deep, World::Hole, World::Moths, World::Koi, World::Orbit, World::Gale][tab];
+    for (i, d) in Dated::ALL.iter().enumerate() {
+        let w = [World::Ocean, World::Koi, World::Orbit, World::Hole, World::Moths, World::Clouds, World::Great, World::Deep, World::Forest][i];
+        let at = [DateAt::Under, DateAt::LowRight, DateAt::TopLeft, DateAt::Under, DateAt::Above, DateAt::TopRight, DateAt::Under, DateAt::LowLeft, DateAt::Above][i];
+        add(format!("date-{}", d.id()), w, 1, &|s| {
+            s.look.date = true;
+            s.look.drift = [Drift::Just, Drift::Little, Drift::Far, Drift::All][i % 4];
+            s.look.set_own(|o| (o.date.style, o.date.at, o.date.size) = (*d, at, [100, 140][i % 2]));
+        });
+    }
+    for tab in 0..9 {
+        let w = [World::Forest, World::Ocean, World::Koi, World::Deep, World::Hole, World::Moths, World::Koi, World::Orbit, World::Gale][tab];
         add(format!("edit-{tab}"), w, 3, &|s| {
             s.edit = Some(tab);
             s.look.set_own(|o| o.x = if tab == 1 { 60 } else { 0 });
-            if tab == 7 {
+            s.look.date = tab == 2;
+            if tab == 8 {
                 s.look.keep(None);
                 s.look.date = true;
                 s.look.keep(None);
@@ -176,7 +188,8 @@ pub fn take(folder: &Path, w: u32, h: u32, only: Option<&str>) -> Result<()> {
         g.gain = v.look.screen as f32 / 100.;
         let facts = Facts { lux: Some(140.), version: env!("VIGIL_VERSION").into(), kept: vec![("today at 21:15".into(), "Every day".into()), ("yesterday at 08:02".into(), "Before a new set-up".into()), ("26 December 2026 at 19:40".into(), "Saved by you".into())], ..Facts::default() };
         let (hour, past) = s.clock;
-        let now = |past| Now { minute: s.minute, hour, past, day: true, date: "Monday 28 December".into() };
+        let day = shell::clock(true).date.as_ref().clone();
+        let now = |past| Now { minute: s.minute, hour, past, day: true, date: std::rc::Rc::new(day.clone()) };
         let mut clock = now(past);
         // Most of it needn't really be drawn, only lived through.
         let (mut t, step) = (100., 0.05);
@@ -265,7 +278,7 @@ pub fn wear(folder: &Path) -> Result<()> {
         v.resize(w as f32, h as f32);
         let (mut all, mut n, mut t) = (vec![0f32; (w * h * 3) as usize], 0, 0.);
         for m in (0..30 * 1440).step_by(97) {
-            let clock = Now { minute: 29_700_000. + m as f64, hour: m / 60 % 24, past: m % 60, day: true, date: String::new() };
+            let clock = Now { minute: 29_700_000. + m as f64, hour: m / 60 % 24, past: m % 60, day: true, date: Default::default() };
             v.open();
             for _ in 0..60 {
                 t += 0.1;

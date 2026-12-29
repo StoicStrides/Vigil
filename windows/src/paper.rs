@@ -59,7 +59,8 @@ pub enum Fx {
     /// Rings spreading on the surface of a pond, which move whatever's seen in it. Each is where, how long ago, and how strong.
     Ripple { rings: [[f32; 4]; 6], n: usize },
     /// The time, seen in a rough sea. [foot] is where the numbers stand.
-    Swell { t: f32, foot: f32, much: f32 },
+    /// [alive] is how much the water's moving, down to 0 when it's calm.
+    Swell { t: f32, foot: f32, much: f32, alive: f32 },
     /// Numbers turning to dust. [gone] is how much of them has blown away.
     Dust { gone: f32 },
 }
@@ -76,6 +77,8 @@ pub trait Paper {
     fn wrapped(&mut self, p: Pic, at: &Place, across: usize, down: usize, points: &[[f32; 2]], from: &[[f32; 2]], t: &Tint);
     /// A picture of nothing but light, added to whatever's there already.
     fn glow(&mut self, p: Pic, at: &Place, to: [f32; 4], c: Rgb, alpha: f32);
+    /// The gas round the black hole, [t] seconds on. [pics] are how bright it is, where each point sees it, and its streaks.
+    fn gas(&mut self, pics: [Pic; 3], at: &Place, to: [f32; 4], t: f32, c: Rgb, white: Rgb, alpha: f32);
     fn oval(&mut self, at: &Place, x: f32, y: f32, rx: f32, ry: f32, c: Rgb, alpha: f32);
     /// Only the line around it.
     #[allow(clippy::too_many_arguments)]
@@ -190,6 +193,10 @@ impl Paper for Nothing {
     fn glow(&mut self, p: Pic, at: &Place, to: [f32; 4], c: Rgb, alpha: f32) {
         assert!(c.0.is_finite());
         self.pic(p, at, to, &Tint::AS_IS.at(alpha));
+    }
+    fn gas(&mut self, pics: [Pic; 3], at: &Place, to: [f32; 4], t: f32, _: Rgb, _: Rgb, alpha: f32) {
+        assert!(t.is_finite() && (0. ..=crate::art::GAS_ROUND).contains(&t), "{t}");
+        self.pic(pics[0], at, to, &Tint::AS_IS.at(alpha));
     }
     fn oval(&mut self, _: &Place, x: f32, y: f32, rx: f32, ry: f32, _: Rgb, alpha: f32) {
         assert!([x, y, rx, ry, alpha].iter().all(|v| v.is_finite()));

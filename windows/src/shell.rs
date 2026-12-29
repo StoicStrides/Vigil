@@ -2,6 +2,7 @@
 //! screen on, and when to open or close by itself.
 
 use crate::backups::{self, Copy};
+use crate::dates::Today;
 use crate::edit::Edit;
 use crate::face::Charge;
 use crate::gpu::Gpu;
@@ -222,10 +223,51 @@ pub fn clock(day: bool) -> Now {
     let (st, ft) = unsafe { (GetLocalTime(), GetSystemTimeAsFileTime()) };
     let ticks = (ft.dwHighDateTime as u64) << 32 | ft.dwLowDateTime as u64;
     let minute = (ticks as f64 / 1e7 - 11_644_473_600.) / 60.;
-    let mut b = [0u16; 120];
-    let n = unsafe { GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), Some(&st), w!("dddd d MMMM"), Some(&mut b), PCWSTR::null()) };
-    let date = String::from_utf16_lossy(&b[..(n as usize).saturating_sub(1)]);
+    thread_local!(static LAST: std::cell::RefCell<Option<((u16, u16, u16), std::rc::Rc<Today>)>> = const { std::cell::RefCell::new(None) });
+    let key = (st.wYear, st.wMonth, st.wDay);
+    let date = LAST.with_borrow_mut(|l| match l {
+        Some((k, t)) if *k == key => t.clone(),
+        _ => l.insert((key, today(&st).into())).1.clone(),
+    });
     Now { minute, hour: st.wHour as i32, past: st.wMinute as i32, day, date }
+}
+
+/// Today, in the words that this computer uses.
+fn today(st: &SYSTEMTIME) -> Today {
+    let say = |p: PCWSTR| {
+        let mut b = [0u16; 120];
+        let n = unsafe { GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), Some(st), p, Some(&mut b), PCWSTR::null()) };
+        String::from_utf16_lossy(&b[..(n as usize).saturating_sub(1)])
+    };
+    let ask = |what: u32| {
+        let mut b = [0u16; 80];
+        let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), what, Some(&mut b)) };
+        String::from_utf16_lossy(&b[..(n as usize).saturating_sub(1)])
+    };
+    let (y, m, d) = (st.wYear as i32, st.wMonth as i32, st.wDay as i32);
+    // Windows counts from Monday here, and from Sunday in the date itself.
+    let first = ask(LOCALE_IFIRSTDAYOFWEEK).parse::<usize>().unwrap_or(0) % 7;
+    let monday = (st.wDayOfWeek as usize + 6) % 7;
+    let letters = (0..7).map(|i| ask(LOCALE_SDAYNAME1 + ((first + i) % 7) as u32).chars().next().map_or(String::new(), |c| c.to_uppercase().to_string()));
+    let day_first = !ask(LOCALE_SSHORTDATE).trim_start_matches(['y', '/', '-', '.', ' ']).starts_with('M');
+    Today {
+        day: d,
+        month: m,
+        of_year: crate::dates::before(y)[(m - 1).clamp(0, 11) as usize] + d,
+        year_days: 365 + crate::dates::leap(y) as i32,
+        of_week: (monday + 7 - first) % 7,
+        letters: letters.collect(),
+        full: say(w!("dddd d MMMM")),
+        short: say(w!("ddd d MMM")),
+        weekday: say(w!("dddd")),
+        month_name: say(w!("MMMM")),
+        weekday_short: say(w!("ddd")).to_uppercase(),
+        month_short: say(w!("MMM")).to_uppercase(),
+        numbers: if day_first { format!("{d:02} · {m:02}") } else { format!("{m:02} · {d:02}") },
+        little: say(w!("d MMM")),
+        english: ask(LOCALE_SISO639LANGNAME).starts_with("en"),
+    }
+}
 }
 
 fn power() -> Power {
@@ -1630,8 +1672,12 @@ impl Shell {
         }
         let pace = self.view.draw(g, now, &clock);
         let night = self.view.dark as i32 as f32 * 0.9;
+        self.edit.hush = self.view.moving();
         let sliding = self.edit.draw(g, size, self.dots, self.view.k, &self.view.look, &facts, night, dt);
         let sliding = self.panel.draw(g, size, self.dots, self.view.k, &self.view.look, &facts, night, dt) || sliding;
+        if let Some(y) = self.edit.above() {
+            self.view.above(y);
+        }
         self.drawn += 1;
         if g.show(hold).is_err() {
             self.lost();

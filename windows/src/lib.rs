@@ -1,5 +1,6 @@
 pub mod art;
 pub mod backups;
+pub mod dates;
 pub mod edit;
 pub mod face;
 pub mod geom;

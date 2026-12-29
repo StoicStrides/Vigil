@@ -283,14 +283,19 @@ pub fn jet(t: f32) -> f32 {
 /// up and down at two paces that don't divide into each other, so it takes a fortnight to come back to the same place. It
 /// spends as long in the middle as at the ends, and it never goes far enough in a minute for you to see it.
 pub mod roam {
+    use crate::look::Drift;
     const ACROSS: i64 = 193;
     const DOWN: i64 = 109;
     fn there(minute: f64, of: i64) -> f32 {
         (4. * ((minute.rem_euclid(of as f64)) / of as f64 - 0.5).abs() - 1.) as f32
     }
-    /// How far the time goes each way. There's more room to wander around the big numbers than inside the black hole.
-    pub fn reach(hole: bool) -> (f32, f32) {
-        if hole {
+    /// How far everything besides the time goes each way, and the time as well unless it's been told to go further. There's
+    /// more room to wander around the big numbers than inside the black hole. The least is enough for the thickest line to
+    /// clear where it was.
+    pub fn reach(drift: Drift, hole: bool) -> (f32, f32) {
+        if drift == Drift::Just {
+            (19., 14.)
+        } else if hole {
             (62., 34.)
         } else {
             (88., 46.)
@@ -302,6 +307,14 @@ pub mod roam {
     }
     pub fn y(minute: f64) -> f32 {
         there(minute, DOWN)
+    }
+    /// How far across and down the time is, from -1 to 1. The further it has to go, the longer it takes.
+    pub fn time(drift: Drift, minute: f64) -> (f32, f32) {
+        match drift {
+            Drift::All => (there(minute, 607), there(minute, 331)),
+            Drift::Far => (there(minute, 251), there(minute, 157)),
+            _ => (x(minute), y(minute)),
+        }
     }
     /// Which way round to hang a picture that's always brighter on one side. It changes from one day to the next.
     pub fn flipped(minute: i64) -> bool {
@@ -1223,7 +1236,7 @@ mod tests {
     fn the_time_wanders_evenly_and_too_slowly_to_see() {
         let start = 29_700_000i64;
         for hole in [false, true] {
-            let (rx, ry) = roam::reach(hole);
+            let (rx, ry) = roam::reach(crate::look::Drift::Little, hole);
             let (mut across, mut down) = ([0i64; 10], [0i64; 10]);
             for m in start..start + roam::ROUND {
                 let (a, b) = (m as f64, m as f64 + 1.);

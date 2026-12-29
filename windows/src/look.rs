@@ -1,6 +1,7 @@
 //! Everything that can be changed. It's all kept in one small text file on this computer, and nowhere else.
 
 use crate::geom::{rgb, Rgb};
+use crate::dates::Dated;
 use crate::face::{Battery, Style};
 use crate::swim::{Habitat, Kind, World};
 use std::collections::BTreeMap;
@@ -47,6 +48,14 @@ choice!(Awake { Always = "always", Plugged = "plugged", Never = "never" });
 
 // When the battery is shown.
 choice!(When { Always = "always", Charging = "charging", Low = "low", Touch = "touch" });
+// How far everything that's always lit wanders, to protect the screen.
+choice!(Drift { Just = "just", Little = "little", Far = "far", All = "all" });
+// Whether the small movements carry on when nobody's written.
+choice!(Rest { Rest = "rest", Charging = "charging", Always = "always" });
+// What the date starts from: the time, or a corner.
+choice!(DateAt { Under = "under", Above = "above", TopLeft = "tl", TopRight = "tr", LowLeft = "bl", LowRight = "br" });
+// Which letters it's in: whatever suits it, or one of these.
+choice!(DateFace { Own = "own", Thin = "thin", Regular = "regular", Bold = "bold", Old = "old" });
 // How one minute becomes the next.
 choice!(Turn { Roll = "roll", Fade = "fade", Sink = "sink", Dust = "dust" });
 
@@ -117,10 +126,41 @@ pub struct Own {
     pub y: i32,
     pub weight: i32,
     pub size: i32,
+    pub date: DateOwn,
 }
 impl Default for Own {
     fn default() -> Own {
-        Own { style: Style::Glass, battery: Battery::Off, x: 0, y: 0, weight: 200, size: 100 }
+        Own { style: Style::Glass, battery: Battery::Off, x: 0, y: 0, weight: 200, size: 100, date: DateOwn::default() }
+    }
+}
+/// How the date looks, and where it is. [x] and [y] are how far it's been dragged from where it would be.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct DateOwn {
+    pub style: Dated,
+    pub at: DateAt,
+    pub face: DateFace,
+    pub size: i32,
+    pub x: i32,
+    pub y: i32,
+    pub ink: Ink,
+}
+impl Default for DateOwn {
+    fn default() -> DateOwn {
+        DateOwn { style: Dated::Full, at: DateAt::Under, face: DateFace::Own, size: 100, x: 0, y: 0, ink: Ink::Clock }
+    }
+}
+impl DateOwn {
+    pub const SIZES: (i32, i32) = (60, 300);
+    pub const REACH: (i32, i32) = (1023, 625);
+    fn text(&self) -> String {
+        format!("{},{},{},{},{},{},{}", self.style.id(), self.at.text(), self.face.text(), self.size, self.x, self.y, self.ink.text())
+    }
+    fn of(t: &str) -> Option<DateOwn> {
+        let p: Vec<&str> = t.split(',').collect();
+        let [style, at, face, size, x, y, ink] = p[..] else { return None };
+        let n = |t: &str, or: i32, lo: i32, hi: i32| t.parse::<i32>().map_or(or, |n| n.clamp(lo, hi));
+        let (r, z) = (DateOwn::REACH, DateOwn::SIZES);
+        Some(DateOwn { style: Dated::of(style), at: DateAt::of(at)?, face: DateFace::of(face)?, size: n(size, 100, z.0, z.1), x: n(x, 0, -r.0, r.0), y: n(y, 0, -r.1, r.1), ink: Ink::of(ink)? })
     }
 }
 pub const SIZES: (i32, i32) = (50, 170);
@@ -138,7 +178,10 @@ impl Saved {
     pub fn of(name: &str, from: i32, l: &Look) -> Saved {
         let mut l = l.clone();
         // Only places that mean the same on the phone, so that a look can go there and back unchanged.
-        l.own.values_mut().for_each(|o| (o.x, o.y) = crate::kit::settled(o.x, o.y));
+        l.own.values_mut().for_each(|o| {
+            (o.x, o.y) = crate::kit::settled(o.x, o.y);
+            (o.date.x, o.date.y) = crate::kit::settled_date(o.date.x, o.date.y);
+        });
         let worn = |k: &str| WORN.contains(&k.split(':').next().unwrap_or(k));
         let all: Vec<String> = l.lines().into_iter().filter(|l| worn(&l.0)).map(|(k, v)| format!("{k}={v}")).collect();
         Saved { name: plain(name), from, all: all.join(";") }
@@ -178,6 +221,8 @@ pub struct Look {
     pub brightest: i32,
     pub breath: i32,
     pub date: bool,
+    pub drift: Drift,
+    pub rest: Rest,
     /// In the forest: how strong the moon is, whether it's tonight's real one, and whether the light from their eyes is
     /// their own colour.
     pub moon: i32,
@@ -227,7 +272,7 @@ impl Default for Look {
     fn default() -> Look {
         Look {
             world: World::Ocean, pulse: Pulse::Arrive, colours: BTreeMap::new(), own: BTreeMap::new(), when: When::Always, turn: Turn::Roll, seconds: false,
-            name_ink: Ink::Theirs, text_ink: Ink::Soft, text_size: 100, busy: 8, darkest: 55, brightest: 100, breath: 8, date: false,
+            name_ink: Ink::Theirs, text_ink: Ink::Soft, text_size: 100, busy: 8, darkest: 55, brightest: 100, breath: 8, date: false, drift: Drift::Little, rest: Rest::Rest,
             moon: 50, real_moon: false, own_light: true, daylight: true, bend: true, meteors: true, surge: true, wake: true, moving: true, speed: 100, matching: false, frames: 120, names_only: false,
             dim: Dim::Sensor, night_lux: 8, from: 22, until: 7, night_colour: NIGHT[0].1, night_level: 40, night_show: NightShow::Same,
             screen: 80, awake: Awake::Plugged, ease: true, idle: 0, session: String::new(), who: BTreeMap::new(), looks: vec![], wearing: String::new(), alarm: None, changed: 0, folder: String::new(),
@@ -241,8 +286,8 @@ pub fn plain(s: &str) -> String {
 }
 
 /// Everything that a look remembers. What's private, or about this laptop, is left alone.
-const WORN: [&str; 27] = [
-    "alarm",
+const WORN: [&str; 28] = [
+    "alarm", "drift",
     "scene", "own", "colours", "when", "turn", "seconds", "nameInk", "textInk", "textSize", "busy", "realMoon", "bend", "meteors", "surge", "wake", "daylight", "pulse", "moon", "ownLight",
     "darkest", "brightest", "breath", "date", "moving", "speed", "matching",
 ];
@@ -270,6 +315,8 @@ impl Look {
         o.size = o.size.clamp(SIZES.0, SIZES.1);
         o.x = o.x.clamp(-REACH.0, REACH.0);
         o.y = o.y.clamp(-REACH.1, REACH.1);
+        let (d, r, z) = (&mut o.date, DateOwn::REACH, DateOwn::SIZES);
+        (d.size, d.x, d.y) = (d.size.clamp(z.0, z.1), d.x.clamp(-r.0, r.0), d.y.clamp(-r.1, r.1));
         self.own.insert(self.world.scene().id.into(), o);
     }
 
@@ -319,6 +366,8 @@ impl Look {
                 }
             }
             "date" => self.date = flag(self.date),
+            "drift" => self.drift = Drift::of(v).unwrap_or(self.drift),
+            "rest" => self.rest = Rest::of(v).unwrap_or(self.rest),
             "moon" => self.moon = num(self.moon, 15, 100),
             "realMoon" => self.real_moon = flag(self.real_moon),
             "ownLight" => self.own_light = flag(self.own_light),
@@ -354,6 +403,10 @@ impl Look {
                     self.colours.insert(k[8..].into(), all);
                 }
             }
+            _ if k.starts_with("date:") => {
+                let (Some(w), Some(d)) = (World::of(&k[5..]), DateOwn::of(v)) else { return };
+                self.own.entry(w.scene().id.into()).or_default().date = d;
+            }
             _ if k.starts_with("own:") => {
                 let p: Vec<&str> = v.split(',').collect();
                 let (Some(w), [style, battery, x, y, weight, size]) = (World::of(&k[4..]), &p[..]) else { return };
@@ -366,6 +419,7 @@ impl Look {
                     y: n(y, 0, -REACH.1, REACH.1),
                     weight,
                     size: n(size, 100, SIZES.0, SIZES.1),
+                    date: self.own.get(w.scene().id).map_or(DateOwn::default(), |o| o.date),
                 };
                 self.own.insert(w.scene().id.into(), own);
             }
@@ -415,6 +469,8 @@ impl Look {
             ("brightest", self.brightest.to_string()),
             ("breath", self.breath.to_string()),
             ("date", yes(self.date)),
+            ("drift", self.drift.text().into()),
+            ("rest", self.rest.text().into()),
             ("moon", self.moon.to_string()),
             ("realMoon", yes(self.real_moon)),
             ("ownLight", yes(self.own_light)),
@@ -453,6 +509,9 @@ impl Look {
         }
         for (w, o) in &self.own {
             out.push((format!("own:{w}"), format!("{},{},{},{},{},{}", o.style.id(), o.battery.id(), o.x, o.y, o.weight, o.size)));
+            if o.date != DateOwn::default() {
+                out.push((format!("date:{w}"), o.date.text()));
+            }
         }
         for l in &self.looks {
             out.push(("look".into(), format!("{}\t{}\t{}", l.name, l.from, l.all)));
@@ -581,7 +640,7 @@ mod tests {
         l.who.get_mut("bank").unwrap().hidden = true;
         let alex = l.who.get_mut("whatsapp|Alex").unwrap();
         (alex.ink, alex.near, alex.pace, alex.from) = (Some(0xFF5FB0), 1, -1, 1);
-        l.set_own(|o| *o = Own { style: Style::Serif, battery: Battery::Tide, x: -20, y: 9, weight: 400, size: 120 });
+        l.set_own(|o| *o = Own { style: Style::Serif, battery: Battery::Tide, x: -20, y: 9, weight: 400, size: 120, ..Own::default() });
         l.name_ink = Ink::Own(0x35DD84);
         l.keep(None);
         l.looks[0].from = 22;
