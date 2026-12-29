@@ -29,6 +29,13 @@ class QuietTest {
     @Test fun evenTheLeastIsEnoughToClearALine() {
         val p = places("just"); assertTrue(p.maxOf { it.first } - p.minOf { it.first } > 24 && p.maxOf { it.second } - p.minOf { it.second } > 16)
     }
+    @Test fun thereIsAlwaysRoomToWander() {
+        // Dragged into a corner, or with a lot underneath it, it still goes both ways.
+        for (drift in listOf("just", "little", "far")) for (at in listOf(-300f to -150f, 0f to 0f, 300f to 170f)) for (low in listOf(400f, 296f)) {
+            val p = (0L until 7000L).map { Roam.time(drift, it, 440 + at.first, 150 + at.second, 190f, 55f, 110f, 880f, low, false) }
+            assertTrue("$drift $at $low", p.maxOf { it.first } - p.minOf { it.first } > 24 && p.maxOf { it.second } - p.minOf { it.second } > 16)
+        }
+    }
     @Test fun everyDayHasItsWords() {
         assertEquals("twenty-ninth", Dates.nth(29)); assertEquals("thirty-first", Dates.nth(31)); assertEquals("twentieth", Dates.nth(20)); assertEquals("twelfth", Dates.nth(12)); assertEquals(31, (1..31).map(Dates::nth).toSet().size)
         assertEquals("XXIX", Dates.roman(29)); assertEquals("XIV", Dates.roman(14)); assertEquals("XII", Dates.roman(12)); assertEquals(31, (1..31).map(Dates::roman).toSet().size)

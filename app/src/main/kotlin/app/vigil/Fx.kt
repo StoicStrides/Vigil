@@ -138,7 +138,7 @@ object Fx {
             return pow(max(mid + sum / sqrt(n), 0), 3.1) * 3.4;
         }
         half4 main(float2 p) {
-            float2 q = (p - at) / zoom; float3 lit = float3(glow.eval(q * 4).rgb); if (lit.r + lit.g + lit.b < .01) return half4(0);
+            float2 q = (p - at) / zoom; float3 lit = float3(glow.eval(q * 4.5).rgb); if (lit.r + lit.g + lit.b < .01) return half4(0);
             lit = pow(lit, float3(2.5)) * 9; float4 a = float4(where.eval(q * 1.5)); float4 b = float4(where.eval((q + float2(0, 1 / (K * zoom))) * 1.5)) - a;
             float sum = 0; float hot = 0; float through = 1;
             if (lit.r > .0005) {
