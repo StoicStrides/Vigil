@@ -15,12 +15,22 @@ It's one program of about 50 MB with nothing else to install, built for ARM64 (S
 
 Two things from the phone aren't here: haptics, and showing your next alarm, because Windows doesn't let one app ask another's clock.
 
+## On more than one device
+
+**Send it**, under Your set-up, puts your scenes, clocks, colours, looks and people into one small file in Downloads, `Vigil set-up.vigil`, and shows it to you there. Drag it into an app such as [Filex](https://github.com/StoicStrides/Filex) to carry it. To use one from your phone, double-click it, or choose **Open one**. It always asks first, says when it was saved and whether you've changed things here since, and keeps a copy of what was there.
+
+It's the phone's own format: plain text that you can read, with no messages in it. What's about one device, such as its brightness, or private, such as showing names only, stays on that device. People are matched by name, and anybody who hasn't written to this laptop yet waits under their name until they do. The time goes to the same part of the screen, which is a different shape here.
+
+Vigil keeps a backup of everything each day that something's changed, and always one before anything replaces it. If that can't be written, nothing's replaced. The newest 20 stay with Vigil, and go if you uninstall it. If you choose a folder, it puts one a day there too, keeps the newest 30, and never touches any other file.
+
+A file can come from anywhere, so everything in it is checked against what each setting can be, and nothing in it is ever used as the name of a file or a place.
+
 ## Privacy
 
 Vigil can see every notification, so it can't tell anyone about them:
 
 - There's no code in it that can go online. `ci/check.py` reads the finished program, and the build fails if it uses any part of Windows that could.
-- Messages are only ever in memory. What's kept is `%LOCALAPPDATA%\Vigil\settings.txt`: your settings and saved looks, and what you've chosen for each name. Uninstalling deletes it.
+- Messages are only ever in memory. What's kept is `%LOCALAPPDATA%\Vigil\settings.txt`: your settings and saved looks, and what you've chosen for each name, with backups of it beside it. Uninstalling deletes them all. A set-up that you send has the names in it unless you leave them out.
 - It's made with Microsoft's own [description of Windows](https://github.com/microsoft/windows-rs) for Rust, and [image-webp](https://github.com/image-rs/image-webp) to unpack its pictures. Anything else stops the build.
 
 Unlike Android, Windows can't be told to keep one program offline by leaving out a permission. If you'd like it enforced as well as checked, block `Vigil.exe` for outgoing connections in Windows Firewall. It'll never notice.
