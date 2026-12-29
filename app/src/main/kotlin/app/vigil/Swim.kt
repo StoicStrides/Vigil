@@ -129,7 +129,7 @@ object Roam {
         // If it's right up against something, it moves over first, so that there's always room to wander.
         fun inside(v: Float, lo: Float, hi: Float, by: Float, much: Float): Float { val m = min(much, max(0f, hi - lo) / 2); return v.coerceIn(min(lo, hi) + m, max(lo, hi) - m) + by * m }
         if (drift == "far") return inside(x, left, right, x(minute, 251), 125f) to inside(y, top, bottom, y(minute, 157), 54f)
-        val (a, d) = scene(drift, hole); val foot = max(48f, min(low - 50, low - down - 6)); return inside(x, min(90f, left), max(wide - 90, right), x(minute), a) to inside(y, 48f, foot, y(minute), d)
+        val (a, d) = scene(drift, hole); val foot = max(min(48f, up + 8), min(low - 50, low - down - 6)); return inside(x, min(90f, left), max(wide - 90, right), x(minute), a) to inside(y, min(48f, foot), foot, y(minute), d)
     }
 }
 
