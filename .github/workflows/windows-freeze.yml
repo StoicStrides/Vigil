@@ -13,36 +13,41 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runs: [vigil, nothing]
+        kind: [script, script-without-vigil, only-vigil]
         n: [1, 2, 3, 4, 5, 6]
-    name: "${{ matrix.runs }} ${{ matrix.n }}"
+    name: "${{ matrix.kind }} ${{ matrix.n }}"
     runs-on: windows-11-arm
-    timeout-minutes: 10
+    timeout-minutes: 9
     defaults: { run: { shell: powershell } }
-    env: { VIGIL: "${{ matrix.runs }}" }
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with: { name: Vigil-Windows-ARM64, path: old, run-id: 52416772801, github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@v4
-        with: { name: Vigil-Windows-ARM64, path: new, run-id: 52444654255, github-token: "${{ github.token }}" }
-      - name: a. How it is before anything
+        with: { name: Vigil-Windows-ARM64, run-id: 52444654255, github-token: "${{ github.token }}" }
+      - name: a. The upgrade part of the script
+        if: matrix.kind == 'script'
+        run: windows/ci/install.ps1 -Part upgrade -Msi "$PWD\Vigil-Setup-ARM64.msi" -Old "$PWD\old\Vigil-Setup-ARM64.msi" -Setup windows/src/from_phone.vigil *>&1 | Tee-Object -FilePath said.txt
+      - name: b. The same with a pause instead of Vigil
+        if: matrix.kind == 'script-without-vigil'
         run: |
-          $o = Get-CimInstance Win32_OperatingSystem; "$($o.Caption) $($o.Version), up since $($o.LastBootUpTime), $([int]($o.FreePhysicalMemory / 1024)) MB free"
-          powercfg /a; powercfg /requests; powercfg /q SCHEME_CURRENT SUB_SLEEP; powercfg /q SCHEME_CURRENT SUB_VIDEO
-      - name: b. Install the last version
+          $s = (Get-Content windows/ci/install.ps1 -Raw) -replace '(?m)^function Vigil\(.*$', 'function Vigil($name, $seconds) { Say "waiting for $seconds s"; Start-Sleep $seconds; Set-Content "$PWD\$name.txt" "x" }'
+          if ($s -notmatch 'waiting for') { throw 'It still runs Vigil' }
+          Set-Content windows/ci/without.ps1 $s; try { windows/ci/without.ps1 -Part upgrade -Msi "$PWD\Vigil-Setup-ARM64.msi" -Old "$PWD\old\Vigil-Setup-ARM64.msi" -Setup windows/src/from_phone.vigil } catch { "$_" }; exit 0
+      - name: c. Install the last version
+        if: matrix.kind == 'only-vigil'
         run: $p = Start-Process msiexec -ArgumentList '/i', "$PWD\old\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "ended with $($p.ExitCode)"
-      - name: c. Run it for 6 s, or only wait
-        run: if ($env:VIGIL -eq 'vigil') { Start-Process "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe" -ArgumentList '--check', "$PWD\1.txt", 6 -Wait; Get-Content 1.txt } else { Start-Sleep 8 }
-      - name: d. A moment later
-        run: Start-Sleep 10; powercfg /requests
+      - name: d. Run it with the script's settings
+        if: matrix.kind == 'only-vigil'
+        run: |
+          New-Item "$env:LOCALAPPDATA\Vigil" -ItemType Directory -Force | Out-Null
+          [IO.File]::WriteAllText("$env:LOCALAPPDATA\Vigil\settings.txt", "scene=koi`nown:koi=serif,tide,57,-99,400,120`ncolours:koi=ff0000,00ff00`nnightLevel=33`nscreen=65`nidle=5`n")
+          Start-Process "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe" -ArgumentList '--check', "$PWD\1.txt", 6 -Wait; Get-Content 1.txt
       - name: e. Install the new one over it
-        run: $p = Start-Process msiexec -ArgumentList '/i', "$PWD\new\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "ended with $($p.ExitCode)"
-      - name: f. Run it for 6 s, or only wait
-        run: if ($env:VIGIL -eq 'vigil') { Start-Process "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe" -ArgumentList '--check', "$PWD\2.txt", 6 -Wait; Get-Content 2.txt } else { Start-Sleep 8 }
-      - name: g. A minute and a half later
-        run: Start-Sleep 90; "still here"
-      - name: h. Take it away
-        run: $p = Start-Process msiexec -ArgumentList '/x', "$PWD\new\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "ended with $($p.ExitCode)"
-      - name: i. What Windows wrote down
-        if: always()
-        run: Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'Power|Kernel|Display|Bug' } | Select-Object -First 40 TimeCreated, ProviderName, Id, @{ n = 'Said'; e = { ($_.Message -split "`n")[0] } } | Format-Table -AutoSize | Out-String -Width 220
+        if: matrix.kind == 'only-vigil'
+        run: $p = Start-Process msiexec -ArgumentList '/i', "$PWD\Vigil-Setup-ARM64.msi", '/qn' -Wait -PassThru; "ended with $($p.ExitCode)"
+      - name: f. Run that with them
+        if: matrix.kind == 'only-vigil'
+        run: Start-Process "$env:LOCALAPPDATA\Programs\Vigil\Vigil.exe" -ArgumentList '--check', "$PWD\2.txt", 6 -Wait; Get-Content 2.txt
+      - name: g. A minute later
+        run: Start-Sleep 60; "still here"
