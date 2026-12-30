@@ -1756,7 +1756,7 @@ impl Shell {
         if !open {
             g.forget();
         }
-        if open && self.pace >= 120 {
+        if slides {
             self.slides = (self.slides.0 + 1, self.slides.1 + dt);
         } else if self.slides.0 > 0 {
             if self.slides.0 > 20 {
@@ -1882,7 +1882,7 @@ impl Shell {
             format!("drawn {} in {:.1} s, and now {} times a second", self.drawn, self.now(), self.pace),
             format!("processor {:.2} s", s(used.2) + s(used.3)),
             format!("notifications allowed {}, waiting {}, asked {} times, first heard of one after {:.1} s", self.found.allowed, self.found.notes.len(), self.inbox.as_ref().map_or(0, |i| i.found().asked), self.heard.unwrap_or(-1.)),
-            format!("controls last moved at {} pictures a second", self.smooth),
+            format!("controls last slid at {} pictures a second", self.smooth),
             format!("light sensor {}", self.light.is_some()),
             format!("battery {}, saving {}, percent {:?}, shown as {:?}", self.power.battery, self.power.saving, self.power.percent, charge()),
             format!("set-up page {}, {} backups, night at {}", if self.panel.open { format!("{:?}", self.panel.sheet()) } else { "closed".into() }, backups::all(&self.home()).len(), self.view.look.night_level),
