@@ -131,7 +131,7 @@ if ($bigger -notmatch ',1[1-9]\d$') { $bad += "the wheel doesn't change its size
 
 # The controls slide over the heaviest scene there is, which holds still behind them so that they can keep up.
 Settings "scene=hole`ndim=never`n"
-Run 'sliding' 26 @('--top') { Start-Sleep 7; [Hands]::Hold($mid, $high, 900); Start-Sleep 1; [Hands]::Drag($mid, [int]($H * 0.78), 0, -30); for ($i = 0; $i -lt 160; $i++) { [Hands]::Wheel($(if ($i % 40 -lt 20) { 30 } else { -30 })); Start-Sleep -Milliseconds 25 }; Look-At 'sliding' }
+Run 'sliding' 30 @('--top') { Start-Sleep 7; [Hands]::Hold($mid, $high, 900); Start-Sleep 1; [Hands]::Drag([int]($W * 0.48), [int]($H * 0.79), [int]($W * 0.07), 0); Start-Sleep 1; Look-At 'pulled'; [Hands]::Hold([int]($W * 0.794), [int]($H * 0.96), 60); Start-Sleep 1; for ($i = 0; $i -lt 160; $i++) { [Hands]::Wheel($(if ($i % 40 -lt 20) { 30 } else { -30 })); Start-Sleep -Milliseconds 25 }; Look-At 'sliding' }
 
 # The same with fingers, which is what this laptop's really for.
 Settings "scene=deep`ndim=never`n"

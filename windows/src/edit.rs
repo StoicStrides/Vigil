@@ -33,12 +33,14 @@ pub struct Edit {
     /// Out of the way while something's being moved.
     pub hush: bool,
     quiet: f32,
+    /// Another page of them comes in gently, instead of being there all at once.
+    turned: f32,
     luck: Luck,
     pub hands: Hands,
 }
 impl Default for Edit {
     fn default() -> Edit {
-        Edit { open: false, out: 0., tab: 1, tall: 0., top: 1e6, fresh: true, hush: false, quiet: 0., luck: Luck::new(3), hands: Hands::default() }
+        Edit { open: false, out: 0., tab: 1, tall: 0., top: 1e6, fresh: true, hush: false, quiet: 0., turned: 1., luck: Luck::new(3), hands: Hands::default() }
     }
 }
 
@@ -130,7 +132,8 @@ impl Lines<'_, '_> {
             let value = p.card(&format!("{now}{unit}"), Font::Regular, 15., None);
             p.put(&name, x0 - 18. - name.w / e, y - name.h / e / 2., FAINT);
             p.put(&value, x1 + 18., y - value.h / e / 2., lit);
-            let at = lerp(x0, x1, unit_of(now, lo, hi));
+            let share = p.pull.filter(|h| h.0 == p.hits.len()).map_or(unit_of(now, lo, hi), |h| h.1);
+            let at = lerp(x0, x1, share);
             p.block([x0, y - 1., long, 2.], 1., 0., TRACK, 0.55);
             p.block([x0, y - 1., (at - x0).max(2.), 2.], 1., 0., lit, 1.);
             p.block([at - 7., y - 7., 14., 14.], 7., 0., lit, 1.);
@@ -168,6 +171,9 @@ impl Edit {
         *self = Edit { open: true, out: self.out, tab: self.tab, luck: Luck::new(now.to_bits()), hands: Hands::new(now), ..Edit::default() };
     }
     pub fn go(&mut self, tab: usize) {
+        if tab != self.tab {
+            self.turned = 0.;
+        }
         self.tab = tab;
         self.fresh = true;
         self.hands.top();
@@ -197,8 +203,10 @@ impl Edit {
         let at = Place::HERE.scale(k, k);
         self.quiet = ease(self.quiet, self.hush as i32 as f32, dt, 9.);
         let show = soft(self.out) * (1. - 0.9 * self.quiet);
+        self.turned = (self.turned + dt * 5.).min(1.);
+        let turned = 1. - (1. - self.turned).powi(3);
         #[rustfmt::skip]
-        let mut p = Page { c, at, e, x: 14., w: wide - 28., y: 0., hits: vec![], focus: self.hands.focus, seen: (0., high), night, hue: rgb(look.night_colour), alpha: show };
+        let mut p = Page { pull: self.hands.pulled(), c, at, e, x: 14., w: wide - 28., y: 0., hits: vec![], focus: self.hands.focus, seen: (0., high), night, hue: rgb(look.night_colour), alpha: show };
 
         // How tall it all is comes first, because it stands on the bottom of the screen.
         let mut l = Lines { p: &mut p, lit, dry: true };
@@ -223,7 +231,8 @@ impl Edit {
         h.seen = (from, foot);
         h.drift(self.tall, dt);
         p.seen = h.seen;
-        p.y = from - h.scroll + 16. * (1. - show);
+        p.y = from - h.scroll + 16. * (1. - show) + 12. * (1. - turned);
+        p.alpha = show * turned;
         let clip = self.tall > room + 0.5;
         if clip {
             p.c.between(Some((from * dots, foot * dots)));
@@ -235,6 +244,7 @@ impl Edit {
         }
         h.moving = l.p.hits.len();
         l.p.y = foot;
+        l.p.alpha = show;
         tabs(&mut l, self.tab);
 
         // These two wait at the top, out of the way.
@@ -247,7 +257,7 @@ impl Edit {
             p.hit(to, hit);
         }
         h.hits = p.hits;
-        h.drifting() || self.out != self.open as i32 as f32 || self.quiet != self.hush as i32 as f32
+        h.drifting() || self.turned < 1. || self.out != self.open as i32 as f32 || self.quiet != self.hush as i32 as f32
     }
 
     pub fn then(&mut self, t: Option<Then>, look: &Look) -> Option<Do> {

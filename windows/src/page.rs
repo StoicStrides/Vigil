@@ -115,6 +115,9 @@ pub struct Hands {
     pub moving: usize,
     pub seen: (f32, f32),
     held: Option<usize>,
+    /// How far along its line a finger has pulled something, from 0 to 1. What it sets is in whole numbers, but the handle
+    /// stays under the finger.
+    pull: f32,
     down: (f32, f32),
     last: (f64, f32),
     moved: i32,
@@ -124,7 +127,7 @@ impl Default for Hands {
     fn default() -> Hands {
         #[rustfmt::skip]
         let h = Hands {
-            hits: vec![], focus: None, left: 0., dots: 1., scroll: 0., speed: 0., owed: 0., moving: usize::MAX, seen: (0., 1e6), held: None, down: (0., 0.), last: (0., 0.), moved: 0, touched: 0.,
+            hits: vec![], focus: None, left: 0., dots: 1., scroll: 0., speed: 0., owed: 0., moving: usize::MAX, seen: (0., 1e6), held: None, pull: 0., down: (0., 0.), last: (0., 0.), moved: 0, touched: 0.,
         };
         h
     }
@@ -191,9 +194,14 @@ impl Hands {
         }
         None
     }
-    fn slide(&self, x: f32, look: &Look) -> Option<Then> {
+    /// Which slider's being pulled, and how far along it is.
+    pub fn pulled(&self) -> Option<(usize, f32)> {
+        self.held.filter(|_| self.moved == 1).map(|i| (i, self.pull))
+    }
+    fn slide(&mut self, x: f32, look: &Look) -> Option<Then> {
         let Hit::Slide(set, lo, hi, now, x0, x1) = &self.hits.get(self.held?)?.1 else { return None };
         let share = unit(((x - self.left) / self.dots - x0) / (x1 - x0));
+        self.pull = share;
         let v = lerp(*lo as f32, *hi as f32, share).round() as i32;
         (v != *now).then(|| Then::Do(change(look, |l| set(l, v))))
     }
@@ -280,6 +288,7 @@ pub fn change(look: &Look, f: impl FnOnce(&mut Look)) -> Do {
 
 /// Puts one thing under another, and remembers what can be pressed. Everything's in Windows' own units.
 pub struct Page<'a> {
+    pub pull: Option<(usize, f32)>,
     pub c: &'a mut dyn Paper,
     pub at: Place,
     /// Units of the stage to one of Windows' units.

@@ -182,7 +182,7 @@ impl Panel {
         let hue = rgb(look.night_colour);
         c.block(&at, [0., 0., e.max(1. / k), size.1 / k], 0., 0., blend(EDGE, hue.times(0.3), night), 0.8);
         #[rustfmt::skip]
-        let mut p = Page { c, at, e, x: SIDE, w: wide / dots - SIDE * 2., y: 24. - h.scroll, hits: vec![], focus: h.focus, seen: h.seen, night, hue, alpha: 1. };
+        let mut p = Page { pull: None, c, at, e, x: SIDE, w: wide / dots - SIDE * 2., y: 24. - h.scroll, hits: vec![], focus: h.focus, seen: h.seen, night, hue, alpha: 1. };
         match (self.sheet, &self.asked) {
             (Sheet::People, _) => people(&mut p, look, &self.person),
             (Sheet::Send, _) => send(&mut p),

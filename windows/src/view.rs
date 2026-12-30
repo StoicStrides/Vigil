@@ -189,6 +189,8 @@ pub struct View {
     noticed: f64,
     touched: f64,
     started: bool,
+    /// How big the time is just now, which catches up with how big it's been made.
+    sized: f32,
     amp: f32,
     phase: f32,
     high: f32,
@@ -269,7 +271,7 @@ impl View {
         let v = View {
             look: Rc::new(look), learned: false, art: Art::new(), demo: false, asks: vec![], dark: false, most_frames: 120, editing: false, mail: vec![], stale: true, ones: vec![], waiting: 0,
             reading: None, opened: 0., page: None, scroll: 0., night: 0., k: 1., wide: 1000., tall: TALL, top: 0., size: (0., 0.), last: None, t: 0., noticed: f64::MIN, touched: f64::MIN,
-            started: false, amp: 1., phase, high: 1., raw: None, mins: 0., refused: false, flow: 0., place: 0., alive: 1., went: None, rest: None, dated: [0.; 4], on_date: false, shifting: false, lifted: None, floor: TALL, grown: 0., lit: 0., sweep: 2., sweep_way: 1, minute: -1, time: Now::default(), text: String::new(), was: Now::default(),
+            started: false, sized: 0., amp: 1., phase, high: 1., raw: None, mins: 0., refused: false, flow: 0., place: 0., alive: 1., went: None, rest: None, dated: [0.; 4], on_date: false, shifting: false, lifted: None, floor: TALL, grown: 0., lit: 0., sweep: 2., sweep_way: 1, minute: -1, time: Now::default(), text: String::new(), was: Now::default(),
             before: String::new(), change: 1., roam: None, side: false, menu: 0., menu_until: f64::MIN, buttons: vec![], next_id: 1, seed: 1, luck: Luck::new(5), charge: None, cell: 0., surged: -99.,
             rings: VecDeque::new(), sparks: vec![], finger: (0., 0.), meteor: 25., meteor_seed: 0, visitor: None, stir: 0., next_flash: 1.4, turn_of: usize::MAX, clock_at: (500., 306., 188.), points: vec![],
             from: None, pressed: None, down_at: 0., down: (0., 0.), last_y: 0., moved: 0, track: vec![], pinch: None, began: Own::default(),
@@ -682,7 +684,7 @@ impl View {
         let own = self.look.own();
         let (y, size) = self.look.world.scene().clock;
         let (x, y) = self.rest.unwrap_or((self.wide / 2. + own.x as f32, y + own.y as f32));
-        (x, y, 2.35 * size * own.size as f32 / 100.)
+        (x, y, 2.35 * size * self.sized / 100.)
     }
 
     /// Draws everything, and says how soon it needs to be drawn again.
@@ -704,6 +706,8 @@ impl View {
             self.rings.iter_mut().for_each(|r| r[2] -= ROUND);
         }
         self.last = Some(now);
+        let whole = self.look.own().size as f32;
+        self.sized = if !self.editing || self.sized == 0. || (self.sized - whole).abs() < 0.05 { whole } else { ease(self.sized, whole, dt, 22.) };
         if self.reading.is_some() && now - self.opened > READING {
             self.reading = None;
             self.stale = true;
@@ -789,7 +793,7 @@ impl View {
         // It wanders, too slowly to see, which protects the screen.
         let (home_y, home_size) = world.scene().clock;
         let across = own.style.fit() * if own.style == Style::Glass { self.art.across(own.weight, &self.text).max(0.1) } else { own.style.across() };
-        let big = (home_size * own.size as f32 / 100.).min((self.wide - 30.) / across);
+        let big = (home_size * self.sized / 100.).min((self.wide - 30.) / across);
         let drift = look.drift;
         let (rx, ry) = roam::reach(drift, world.hole());
         // As wide as it could be, so that a 1 doesn't make it move over.
@@ -2754,6 +2758,24 @@ mod tests {
             t.run(20.);
             assert_eq!(0., t.v.alive, "{world:?} settles when it's unplugged");
         }
+    }
+
+    #[test]
+    fn a_new_size_is_grown_into() {
+        let mut t = Test::new(World::Ocean, 0);
+        t.run(5.);
+        t.v.edit(true, t.now);
+        t.run(1.);
+        t.change(|l| l.set_own(|o| o.size = 150));
+        let mut was = t.v.sized;
+        t.run(0.02);
+        assert!(t.v.sized > was && t.v.sized < 125., "it doesn't jump, {}", t.v.sized);
+        for _ in 0..40 {
+            was = t.v.sized;
+            t.run(0.02);
+            assert!(t.v.sized >= was);
+        }
+        assert_eq!(150., t.v.sized);
     }
 
     #[test]
