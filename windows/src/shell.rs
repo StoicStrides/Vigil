@@ -190,10 +190,14 @@ struct Shell {
     /// pictures that's been in how long.
     slid: (f32, f64),
     still: Option<Rc<Look>>,
-    slides: (u32, f32),
+    slides: (u32, f64),
     smooth: i32,
     /// Whether it's allowed the processor's full speed, because somebody's changing something.
     brisk: bool,
+    /// Whether Windows took notice when it was asked for the screen's full speed.
+    boosted: bool,
+    /// The most that the screen says it can do.
+    most: f32,
     shown: bool,
     /// Whether it's the app being used on its screen, rather than behind another one.
     front: bool,
@@ -487,6 +491,8 @@ pub fn run(orders: Orders) -> Result<()> {
             slides: (0, 0.),
             smooth: 0,
             brisk: false,
+            boosted: false,
+            most: 60.,
             shown: false,
             front: true,
             display: true,
@@ -823,6 +829,17 @@ impl Shell {
             let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
             if EnumDisplaySettingsW(PCWSTR(i.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode).as_bool() && mode.dmDisplayFrequency > 1 {
                 self.hertz = mode.dmDisplayFrequency as f32;
+                self.most = self.hertz;
+                let (w, h) = (mode.dmPelsWidth, mode.dmPelsHeight);
+                for n in 0..2000 {
+                    let mut other = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+                    if !EnumDisplaySettingsW(PCWSTR(i.szDevice.as_ptr()), ENUM_DISPLAY_SETTINGS_MODE(n), &mut other).as_bool() {
+                        break;
+                    }
+                    if (other.dmPelsWidth, other.dmPelsHeight) == (w, h) {
+                        self.most = self.most.max(other.dmDisplayFrequency as f32);
+                    }
+                }
             }
             self.sized((r.right - r.left) as u32, (r.bottom - r.top) as u32);
         }
@@ -890,6 +907,7 @@ impl Shell {
         self.editing(false);
         self.edit = Edit::default();
         self.pace = 0;
+        self.brisk(false);
         self.keep_awake();
         if self.view.look.idle == 0 {
             self.quit = true;
@@ -975,6 +993,13 @@ impl Shell {
         self.hurry();
         self.keep_awake();
         self.listen();
+    }
+    /// Full speed, for the processor and for the screen, or back to saving power.
+    fn brisk(&mut self, on: bool) {
+        if on != std::mem::replace(&mut self.brisk, on) {
+            self.boosted = crate::quick::boost(on) && on;
+            self.hurry();
+        }
     }
     fn hurry(&self) {
         // On battery, Windows may run this as slowly as it likes, but not while somebody's changing something.
@@ -1712,6 +1737,8 @@ impl Shell {
             demo: self.view.demo,
             version: env!("VIGIL_VERSION").into(),
             hertz: self.hertz as i32,
+            most: self.most as i32,
+            boosted: self.boosted,
             smooth: self.smooth,
             kept: vec![],
             folder: String::new(),
@@ -1757,10 +1784,14 @@ impl Shell {
             g.forget();
         }
         if slides {
-            self.slides = (self.slides.0 + 1, self.slides.1 + dt);
+            if self.slides.0 == 0 {
+                self.slides.1 = now;
+            }
+            self.slides.0 += 1;
         } else if self.slides.0 > 0 {
+            // This picture's the one after the last of them, so there are as many gaps as there were pictures.
             if self.slides.0 > 20 {
-                self.smooth = (self.slides.0 as f32 / self.slides.1.max(0.01)).round() as i32;
+                self.smooth = (self.slides.0 as f64 / (now - self.slides.1).max(0.01)).round() as i32;
             }
             self.slides = (0, 0.);
         }
@@ -1781,15 +1812,12 @@ impl Shell {
         let busy = self.edit.open && now - self.edit.hands.touched < 2.5 || self.panel.open && now - self.panel.hands.touched < 2.5;
         self.pace = if sliding || busy { 120 } else { pace.fps };
         self.due = now + pace.wait;
-        let brisk = self.pace >= 120;
-        if brisk != std::mem::replace(&mut self.brisk, brisk) {
-            self.hurry();
-        }
         // Nothing moves while another app's in use. The time still changes, but that's all.
         if !self.front && !self.panel.open {
             self.pace = 0;
             self.due = now + 60. - clock.minute.fract() * 60. + 0.015;
         }
+        self.brisk(self.pace >= 120);
         if was > 0 && self.pace == 0 {
             if let Some(g) = &self.gpu {
                 g.rest();
@@ -1827,6 +1855,9 @@ impl Shell {
                     continue;
                 }
                 next = next.min(*seconds);
+            }
+            if !self.seen() {
+                self.brisk(false);
             }
             if self.seen() && (self.pace > 0 || self.stale) {
                 self.draw();
@@ -1882,6 +1913,7 @@ impl Shell {
             format!("drawn {} in {:.1} s, and now {} times a second", self.drawn, self.now(), self.pace),
             format!("processor {:.2} s", s(used.2) + s(used.3)),
             format!("notifications allowed {}, waiting {}, asked {} times, first heard of one after {:.1} s", self.found.allowed, self.found.notes.len(), self.inbox.as_ref().map_or(0, |i| i.found().asked), self.heard.unwrap_or(-1.)),
+            format!("full speed heard {}, asked for now {}, most {} Hz", crate::quick::honest(), self.boosted, self.most),
             format!("controls last slid at {} pictures a second", self.smooth),
             format!("light sensor {}", self.light.is_some()),
             format!("battery {}, saving {}, percent {:?}, shown as {:?}", self.power.battery, self.power.saving, self.power.percent, charge()),

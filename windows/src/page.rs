@@ -19,6 +19,8 @@ pub struct Facts {
     pub version: String,
     /// How many times a second the screen changes, and how many the controls managed the last time they slid.
     pub hertz: i32,
+    pub most: i32,
+    pub boosted: bool,
     pub smooth: i32,
     /// When each of Vigil's own backups was made, and why. The newest comes first.
     pub kept: Vec<(String, String)>,

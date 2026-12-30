@@ -277,9 +277,15 @@ fn setup(p: &mut Page, l: &Look, f: &Facts) {
     p.head("About");
     p.note(&format!("Vigil {} for Windows. It has no way to go online, and messages are never written down. What's kept is these settings, their backups, and what belongs to which name.", f.version));
     if f.hertz > 0 {
-        let slow = if f.hertz < 100 { " If it can do more, that's under System, Display, Advanced display in Windows' settings." } else { "" };
+        let speed = if f.most < f.hertz + 20 {
+            format!("The screen's running at {} a second.", f.hertz)
+        } else if f.boosted {
+            format!("The screen rests at {} a second to save power, and Vigil asks for all {} whenever something's moving.", f.hertz, f.most)
+        } else {
+            format!("The screen rests at {} a second. It can do {}, but Windows didn't take any notice when Vigil asked for it.", f.hertz, f.most)
+        };
         let menu = if f.smooth > 0 { format!(" The controls last slid at {} pictures a second.", f.smooth) } else { String::new() };
-        p.note(&format!("The screen's running at {} a second.{slow}{menu}", f.hertz));
+        p.note(&format!("{speed}{menu}"));
     }
     p.note("The typefaces are Saira and Cormorant, under the SIL Open Font License.");
 }

@@ -360,6 +360,7 @@ impl Gpu {
         let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
         // The second try is for anything too old to know the newest of those.
         for levels in [&levels[..], &levels[1..]] {
+            crate::quick::honest();
             let r = unsafe { D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, Some(levels), D3D11_SDK_VERSION, Some(&mut d), None, Some(&mut c)) };
             if r.is_ok() {
                 break;

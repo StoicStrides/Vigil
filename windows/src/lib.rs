@@ -18,6 +18,8 @@ pub mod paper;
 pub mod pics;
 pub mod room;
 #[cfg(windows)]
+pub mod quick;
+#[cfg(windows)]
 pub mod shell;
 #[cfg(windows)]
 pub mod shots;
